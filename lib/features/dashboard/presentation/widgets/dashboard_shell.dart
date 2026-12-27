@@ -77,6 +77,12 @@ class DashboardShell extends ConsumerWidget {
       appBar: AppBar(
         title: Text(_titleForLocation(l10n, user?.role)),
         actions: <Widget>[
+          IconButton(
+            key: const Key('open_smart_tools_button'),
+            tooltip: l10n.isArabic ? 'الأدوات الذكية' : 'Smart Tools',
+            icon: const Icon(Icons.auto_awesome_outlined),
+            onPressed: () => context.push(RouteNames.smartHub),
+          ),
           if (user != null)
             Padding(
               padding: const EdgeInsetsDirectional.only(end: 12),

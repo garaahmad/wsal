@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/localization/app_localizations.dart';
+import '../../../../core/routing/route_names.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../domain/models/app_notification.dart';
 import '../providers/notifications_provider.dart';
@@ -65,6 +67,12 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                       ref.read(notificationsProvider.notifier).markAllAsRead(),
                   child: Text(l10n.markAllRead),
                 ),
+              IconButton(
+                key: const Key('open_smart_notifications_button'),
+                tooltip: l10n.isArabic ? 'مزامنة الإشعارات' : 'Synced Inbox',
+                icon: const Icon(Icons.cloud_sync_outlined, size: 20),
+                onPressed: () => context.push(RouteNames.smartNotifications),
+              ),
             ],
           ),
         ),

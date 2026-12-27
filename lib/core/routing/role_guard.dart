@@ -20,6 +20,10 @@ abstract final class RoleGuard {
       return true;
     }
 
+    if (RouteNames.staffSmartRoutes.contains(path)) {
+      return RouteNames.staffRoles.contains(userRole);
+    }
+
     if (path.startsWith('${RouteNames.dashboardPrefix}/')) {
       final targetRole = UserRole.fromDashboardPath(path);
       return targetRole != null && targetRole == userRole;
@@ -70,6 +74,12 @@ abstract final class RoleGuard {
 
     if (RouteNames.sharedAuthenticatedRoutes.contains(path)) {
       return null;
+    }
+
+    if (RouteNames.staffSmartRoutes.contains(path)) {
+      return RouteNames.staffRoles.contains(userRole)
+          ? null
+          : RouteNames.accessDenied;
     }
 
     if (path.startsWith('${RouteNames.dashboardPrefix}/')) {

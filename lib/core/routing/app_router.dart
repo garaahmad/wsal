@@ -18,6 +18,8 @@ import '../../features/onboarding/presentation/providers/onboarding_provider.dar
 import '../../features/onboarding/presentation/screens/onboarding_screen.dart';
 import '../../features/profile/presentation/screens/profile_screen.dart';
 import '../../features/profile/presentation/screens/settings_screen.dart';
+import '../../smart_features/smart_features_app.dart';
+import '../../smart_features/smart_features_routes.dart';
 import '../localization/app_localizations.dart';
 import '../widgets/app_error_state.dart';
 import 'role_guard.dart';
@@ -74,6 +76,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: RouteNames.accessDenied,
         builder: (context, state) => const AccessDeniedScreen(),
       ),
+      GoRoute(
+        path: RouteNames.smartHub,
+        builder: (context, state) => const SmartFeaturesHubScreen(),
+      ),
+      ...SmartFeaturesRouter.buildFeatureRoutes(),
       ShellRoute(
         builder: (context, state, child) {
           return DashboardShell(
