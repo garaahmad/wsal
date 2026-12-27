@@ -23,7 +23,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.auth import create_signed_token
+from app.auth import (
+    VerifiedActorContext,
+    adapt_primary_auth_dependency,
+    create_signed_token,
+)
 from app.config import Settings
 from app.gemini_client import (
     GeminiInvalidJsonError,
@@ -34,12 +38,17 @@ from app.gemini_client import (
 )
 from app.logging_utils import get_safe_logger, log_safe_event
 from app.main import create_app
+from app.postgres_repository import PostgresOcrRepository
+from app.router import create_ocr_router
 from app.schemas import (
+    ApproveJobRequest,
     DocumentType,
     ExtractedRecordFields,
     GeminiDocumentExtractionPayload,
     GeminiExtractedRecord,
+    RecordPatchRequest,
 )
+from app.service import GeminiOcrService
 from app.storage import OcrStorageRepository
 
 VALID_JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
@@ -107,6 +116,7 @@ def _build_test_env(
         private_storage_dir=tmp_path / "private_uploads",
         retention_hours=24,
         require_explicit_consent=True,
+        allow_dev_token_auth=True,
         auth_secret="test-secret-key",
     )
     storage = OcrStorageRepository(settings)
@@ -705,3 +715,319 @@ def test_pii_never_logged_by_safe_logger() -> None:
         "job_id": "job-123",
         "organization_id": "org-alpha",
     }
+
+
+def test_primary_backend_auth_adapter_replaces_standalone_auth(tmp_path: Path) -> None:
+    payload = GeminiDocumentExtractionPayload(
+        document_type=DocumentType.ENGLISH_DOCUMENT,
+        source_page=1,
+        extracted_records=[
+            GeminiExtractedRecord(
+                source_page=1,
+                source_row=1,
+                fields=ExtractedRecordFields(full_name="Nadia Qasem", family_size=4),
+            )
+        ],
+    )
+
+    # 1. Production default (allow_dev_token_auth=False) refuses standalone requests
+    prod_settings = Settings(
+        database_path=tmp_path / "prod_guard.db",
+        private_storage_dir=tmp_path / "prod_uploads",
+        allow_dev_token_auth=False,
+        auth_secret="",
+    )
+    prod_app = create_app(
+        settings=prod_settings,
+        extractor=StubGeminiExtractor(payload=payload),
+    )
+    prod_client = TestClient(prod_app)
+    r_blocked = prod_client.post(
+        "/api/v1/ocr/extract",
+        files={"document": ("doc.pdf", VALID_PDF_BYTES, "application/pdf")},
+        data={"consent_confirmed": "true"},
+    )
+    assert r_blocked.status_code == 503
+
+    # 2. Mounting with primary AccessBridge backend verified auth works with zero standalone user table
+    current_principal = {
+        "id": "main-user-42",
+        "organization_id": "org-primary-1",
+        "role": "organization_manager",
+    }
+
+    def main_backend_get_current_user() -> dict[str, str]:
+        return current_principal
+
+    primary_auth = adapt_primary_auth_dependency(main_backend_get_current_user)
+    unified_app = create_app(
+        settings=prod_settings,
+        extractor=StubGeminiExtractor(payload=payload),
+        auth_dependency=primary_auth,
+    )
+    client = TestClient(unified_app)
+    ok = client.post(
+        "/api/v1/ocr/extract",
+        files={"document": ("doc.pdf", VALID_PDF_BYTES, "application/pdf")},
+        data={"consent_confirmed": "true"},
+    )
+    assert ok.status_code == 201
+    assert ok.json()["job"]["organization_id"] == "org-primary-1"
+
+    # Beneficiary principal from primary backend is still denied 403
+    current_principal["role"] = "beneficiary"
+    denied = client.post(
+        "/api/v1/ocr/extract",
+        files={"document": ("doc.pdf", VALID_PDF_BYTES, "application/pdf")},
+        data={"consent_confirmed": "true"},
+    )
+    assert denied.status_code == 403
+
+
+def test_reusable_gemini_ocr_service_decoupled_from_http(tmp_path: Path) -> None:
+    import asyncio
+
+    settings = Settings(
+        database_path=tmp_path / "svc.db",
+        private_storage_dir=tmp_path / "svc_uploads",
+    )
+    storage = OcrStorageRepository(settings)
+    payload = GeminiDocumentExtractionPayload(
+        document_type=DocumentType.FAMILY_REGISTRATION_LIST,
+        source_page=1,
+        extracted_records=[
+            GeminiExtractedRecord(
+                source_page=1,
+                source_row=1,
+                fields=ExtractedRecordFields(
+                    full_name="خليل أبو زايد",
+                    beneficiary_reference="FAM-707",
+                    family_size=5,
+                ),
+            )
+        ],
+    )
+    service = GeminiOcrService(
+        settings=settings,
+        extractor=StubGeminiExtractor(payload=payload),
+        persistence=storage,
+    )
+    actor = VerifiedActorContext(
+        user_id="svc-user-1",
+        organization_id="org-primary-2",
+        role="field_worker",
+    )
+
+    extracted = asyncio.run(
+        service.extract_document(
+            actor=actor,
+            file_name="list.pdf",
+            mime_type="application/pdf",
+            file_bytes=VALID_PDF_BYTES,
+            consent_confirmed=True,
+        )
+    )
+    assert extracted.job.status.value == "pending_review"
+    rec_id = extracted.extracted_records[0].record_id
+
+    patched = service.patch_record(
+        job_id=extracted.job.job_id,
+        record_id=rec_id,
+        body=RecordPatchRequest(fields={"shelter": "مركز الأمل"}, mark_verified=True),
+        actor=actor,
+    )
+    assert patched.fields.shelter == "مركز الأمل"
+
+    approved = service.approve_job(
+        job_id=extracted.job.job_id,
+        body=ApproveJobRequest(human_approved=True),
+        actor=actor,
+    )
+    assert approved.imported_count == 1
+    assert approved.document_purged is True
+
+
+def test_postgres_repository_adapter_contract_and_transactional_hooks(
+    tmp_path: Path,
+) -> None:
+    from contextlib import contextmanager
+
+    executed_sql: list[str] = []
+    committed = {"count": 0, "rolled_back": 0}
+    imported_into_primary: list[dict[str, object]] = []
+    saved_jobs: dict[str, dict[str, object]] = {}
+    saved_records: dict[str, dict[str, object]] = {}
+
+    class FakePgCursor:
+        def __init__(self) -> None:
+            self._rows: list[dict[str, object]] = []
+            self.description = None
+
+        def execute(self, sql: str, params: tuple[object, ...] = ()) -> None:
+            normalized = " ".join(sql.split())
+            executed_sql.append(normalized)
+            if normalized.startswith("INSERT INTO ocr_jobs"):
+                saved_jobs[str(params[0])] = {
+                    "job_id": params[0],
+                    "organization_id": params[1],
+                    "created_by": params[2],
+                    "status": params[3],
+                    "document_type": params[4],
+                    "file_name": params[5],
+                    "mime_type": params[6],
+                    "size_bytes": params[7],
+                    "storage_path": params[8],
+                    "model_used": params[9],
+                    "field_confidence_json": params[10],
+                    "missing_fields_json": params[11],
+                    "ambiguous_fields_json": params[12],
+                    "extraction_warnings_json": params[13],
+                    "source_page": params[14],
+                    "source_row": params[15],
+                    "consent_confirmed": params[16],
+                    "retention_expires_at": params[17],
+                    "document_purged": params[18],
+                    "error_code": params[19],
+                    "error_message": params[20],
+                    "created_at": params[21],
+                    "updated_at": params[22],
+                }
+            elif normalized.startswith("INSERT INTO ocr_extracted_records"):
+                saved_records[str(params[0])] = {
+                    "record_id": params[0],
+                    "job_id": params[1],
+                    "organization_id": params[2],
+                    "source_page": params[3],
+                    "source_row": params[4],
+                    "fields_json": params[5],
+                    "field_confidence_json": params[6],
+                    "missing_fields_json": params[7],
+                    "ambiguous_fields_json": params[8],
+                    "extraction_warnings_json": params[9],
+                    "verification_state": params[10],
+                    "verified_fields_json": params[11],
+                    "duplicate_warnings_json": params[12],
+                    "human_notes": params[13],
+                    "updated_at": params[14],
+                }
+            elif normalized.startswith("SELECT * FROM ocr_jobs WHERE job_id = %s"):
+                job = saved_jobs.get(str(params[0]))
+                self._rows = [job] if job else []
+            elif normalized.startswith(
+                "SELECT duplicate_warnings_json FROM ocr_extracted_records"
+            ):
+                self._rows = [
+                    {"duplicate_warnings_json": r["duplicate_warnings_json"]}
+                    for r in saved_records.values()
+                    if r["job_id"] == params[0]
+                ]
+            elif normalized.startswith("SELECT * FROM ocr_extracted_records WHERE job_id = %s"):
+                self._rows = [
+                    r for r in saved_records.values() if r["job_id"] == params[0]
+                ]
+            elif normalized.startswith("UPDATE ocr_extracted_records"):
+                rec = saved_records[str(params[3])]
+                rec["verification_state"] = params[0]
+                rec["updated_at"] = params[2]
+            elif normalized.startswith("UPDATE ocr_jobs SET status = %s"):
+                job = saved_jobs[str(params[3])]
+                job["status"] = params[0]
+                job["document_purged"] = params[1]
+                job["storage_path"] = None
+
+        def fetchone(self) -> dict[str, object] | None:
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self) -> list[dict[str, object]]:
+            return list(self._rows)
+
+    class FakePgConn:
+        def cursor(self) -> FakePgCursor:
+            return FakePgCursor()
+
+        def commit(self) -> None:
+            committed["count"] += 1
+
+        def rollback(self) -> None:
+            committed["rolled_back"] += 1
+
+    @contextmanager
+    def fake_pg_pool():
+        yield FakePgConn()
+
+    def load_existing(_cur: object, _org_id: str) -> list[dict[str, object]]:
+        return []
+
+    def import_into_primary_tables(
+        _cur: object,
+        *,
+        organization_id: str,
+        actor_id: str,
+        document_type: DocumentType,
+        fields: ExtractedRecordFields,
+        job_id: str,
+        source_record_id: str,
+    ) -> str:
+        imported_into_primary.append(
+            {
+                "organization_id": organization_id,
+                "actor_id": actor_id,
+                "document_type": document_type.value,
+                "full_name": fields.full_name,
+                "job_id": job_id,
+                "source_record_id": source_record_id,
+            }
+        )
+        return "pg-ben-001"
+
+    pg_settings = Settings(private_storage_dir=tmp_path / "pg_private")
+    pg_repo = PostgresOcrRepository(
+        settings=pg_settings,
+        connection_factory=fake_pg_pool,
+        existing_records_loader=load_existing,
+        record_importer=import_into_primary_tables,
+    )
+    upload_path = pg_repo.save_private_upload("job-pg-1", VALID_PDF_BYTES)
+    assert upload_path.exists()
+
+    payload = GeminiDocumentExtractionPayload(
+        document_type=DocumentType.FAMILY_REGISTRATION_LIST,
+        source_page=1,
+        extracted_records=[
+            GeminiExtractedRecord(
+                source_page=1,
+                source_row=1,
+                fields=ExtractedRecordFields(full_name="سمر الحلو", family_size=4),
+            )
+        ],
+    )
+    job, records = pg_repo.save_extraction_job(
+        job_id="job-pg-1",
+        organization_id="org-pg",
+        created_by="user-pg",
+        file_name="list.pdf",
+        mime_type="application/pdf",
+        size_bytes=len(VALID_PDF_BYTES),
+        storage_path=upload_path,
+        model_used="gemini-2.5-flash",
+        consent_confirmed=True,
+        payload=payload,
+    )
+    assert job.job_id == "job-pg-1"
+    assert len(records) == 1
+
+    imported_ids, skipped, purged, _ = pg_repo.approve_job_transactionally(
+        job_id="job-pg-1",
+        actor_id="user-pg",
+        duplicate_warnings_acknowledged=True,
+    )
+    assert imported_ids == ["pg-ben-001"]
+    assert skipped == []
+    assert purged is True
+    assert not upload_path.exists()
+    assert imported_into_primary[0]["full_name"] == "سمر الحلو"
+    assert committed["count"] >= 2
+    assert any("::jsonb" in sql for sql in executed_sql)
+    assert any("FOR UPDATE" in sql for sql in executed_sql)
+    assert create_ocr_router is not None
+

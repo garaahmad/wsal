@@ -262,7 +262,49 @@ Records are **never automatically merged** (`auto_merge_allowed: false`).
 
 ---
 
-## 6. Flutter Mobile Integration Guide
+## 6. Primary AccessBridge Backend Unification (PostgreSQL & Primary Auth)
+
+The Gemini OCR module is cleanly split so it mounts directly inside the **primary AccessBridge backend** without creating a second production database or user system:
+
+- **Domain Service (`backend/gemini_ocr/app/service.py`)**: `GeminiOcrService` encapsulates all extraction, consent, validation, duplicate detection, review, transactional import, and purge logic independently of HTTP routing.
+- **Mountable Router (`backend/gemini_ocr/app/router.py`)**: `create_ocr_router(service=..., auth_dependency=...)` exposes all 6 `/api/v1/ocr/*` endpoints as a standard FastAPI `APIRouter`.
+- **Primary Auth Adapter (`backend/gemini_ocr/app/auth.py`)**: `adapt_primary_auth_dependency(main_backend_get_current_user)` maps the primary backend's verified user/role/organization principal into `VerifiedActorContext`. Standalone dev token auth (`OCR_ALLOW_DEV_TOKEN_AUTH`) defaults to `false` so production cannot run without primary auth.
+- **Primary PostgreSQL Adapter (`backend/gemini_ocr/app/postgres_repository.py`)**: `PostgresOcrRepository` implements `OcrPersistencePort` using the primary backend's injected PostgreSQL connection factory and transactional `existing_records_loader` / `record_importer` hooks. Apply [`backend/gemini_ocr/migrations/001_gemini_ocr_tables.sql`](backend/gemini_ocr/migrations/001_gemini_ocr_tables.sql) to the primary PostgreSQL database.
+- **SQLite Test Fixtures (`backend/gemini_ocr/app/storage.py`)**: `SqliteOcrRepository` (`OcrStorageRepository`) remains strictly for local automated `pytest` verification.
+
+```python
+from app import (
+    GeminiOcrService,
+    GoogleGeminiDocumentExtractor,
+    PostgresOcrRepository,
+    Settings,
+    adapt_primary_auth_dependency,
+    create_ocr_router,
+)
+
+settings = Settings.from_env()
+pg_repo = PostgresOcrRepository(
+    settings=settings,
+    connection_factory=primary_db.get_connection,
+    existing_records_loader=primary_beneficiary_repo.load_org_records_for_dedup,
+    record_importer=primary_beneficiary_repo.insert_approved_ocr_record,
+)
+ocr_service = GeminiOcrService(
+    settings=settings,
+    extractor=GoogleGeminiDocumentExtractor(settings),
+    persistence=pg_repo,
+)
+primary_fastapi_app.include_router(
+    create_ocr_router(
+        service=ocr_service,
+        auth_dependency=adapt_primary_auth_dependency(primary_auth.get_current_user),
+    )
+)
+```
+
+---
+
+## 7. Flutter Mobile Integration Guide
 
 The Flutter OCR module lives in `lib/smart_features/ocr_import/` and consumes Core Flutter's authenticated `Dio` via `smartDioProvider`:
 

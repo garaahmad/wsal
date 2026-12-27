@@ -9,11 +9,13 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Settings:
-    """Environment-driven settings.
+    """Environment-driven settings for the reusable Gemini OCR service module.
 
     SECURITY:
     - `gemini_api_key` is read exclusively from backend environment variables
       and MUST NEVER be exposed to Flutter clients or written to logs.
+    - No hardcoded production auth secrets exist; production deployments inject
+      the primary AccessBridge backend's verified auth dependency.
     """
 
     gemini_api_key: str = ""
@@ -38,7 +40,10 @@ class Settings:
     private_storage_dir: Path = Path("./data/private_uploads")
     retention_hours: int = 24
     require_explicit_consent: bool = True
-    auth_secret: str = "accessbridge-dev-secret-change-in-prod"
+    # Production MUST inject the primary AccessBridge auth dependency.
+    # Standalone dev token verification is disabled by default.
+    allow_dev_token_auth: bool = False
+    auth_secret: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -64,8 +69,7 @@ class Settings:
                 "OCR_REQUIRE_EXPLICIT_CONSENT", "true"
             ).lower()
             not in {"0", "false", "no"},
-            auth_secret=os.getenv(
-                "ACCESSBRIDGE_AUTH_SECRET",
-                "accessbridge-dev-secret-change-in-prod",
-            ),
+            allow_dev_token_auth=os.getenv("OCR_ALLOW_DEV_TOKEN_AUTH", "false").lower()
+            in {"1", "true", "yes"},
+            auth_secret=os.getenv("ACCESSBRIDGE_AUTH_SECRET", "").strip(),
         )

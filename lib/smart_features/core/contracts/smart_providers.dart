@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/providers/app_providers.dart';
 import '../../ai_complaint/data/ai_complaint_repository.dart';
 import '../../analytics/data/analytics_repository.dart';
 import '../../duplicate_detection/data/duplicate_repository.dart';
@@ -17,36 +18,13 @@ import '../../qr_security/data/qr_security_repository.dart';
 import 'smart_api_client.dart';
 import 'smart_permissions.dart';
 
-/// Base Dio provider consumed by all smart modules.
+/// Authenticated Dio provider consumed by all smart modules.
 ///
-/// INTEGRATION WITH CORE FLUTTER:
-/// Override this provider in `ProviderScope` with Core Flutter's authenticated
-/// `DioClient.dio` so smart modules reuse the exact auth interceptor, token
-/// refresh flow, and environment configuration without any duplication:
-/// ```dart
-/// ProviderScope(
-///   overrides: [
-///     smartDioProvider.overrideWith((ref) => ref.watch(dioClientProvider).dio),
-///   ],
-///   child: const AccessBridgeApp(),
-/// )
-/// ```
+/// Directly delegates to Core Flutter's [dioClientProvider] so Smart Features
+/// reuse the exact `AuthInterceptor`, `TokenManager`, `SessionEventBus`,
+/// `ErrorInterceptor`, and `AppConfig.apiBaseUrl` with ZERO duplication.
 final smartDioProvider = Provider<Dio>((ref) {
-  const configuredBaseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000/api/v1',
-  );
-  return Dio(
-    BaseOptions(
-      baseUrl: configuredBaseUrl,
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 20),
-      sendTimeout: const Duration(seconds: 20),
-      contentType: Headers.jsonContentType,
-      responseType: ResponseType.json,
-      headers: const <String, dynamic>{'Accept': 'application/json'},
-    ),
-  );
+  return ref.watch(dioClientProvider).dio;
 });
 
 final smartApiClientProvider = Provider<SmartApiClient>((ref) {
@@ -118,7 +96,7 @@ final qrSecurityRepositoryProvider = Provider<QrSecurityRepository>((ref) {
   );
 });
 
-/// Override with a real FCM bridge ONLY if Firebase push credentials and
+/// Override with a real FCM bridge ONLY when Firebase push credentials and
 /// backend infrastructure exist in the target build flavor.
 final pushNotificationBridgeProvider = Provider<PushNotificationBridge>((ref) {
   return const DisabledPushNotificationBridge();
