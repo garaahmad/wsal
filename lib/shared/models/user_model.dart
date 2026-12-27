@@ -1,6 +1,6 @@
 import 'user_role.dart';
 
-/// Authenticated user domain model shared across features (Core Agent contract).
+/// Authenticated user domain model shared across features.
 class UserModel {
   const UserModel({
     required this.id,

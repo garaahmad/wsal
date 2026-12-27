@@ -4,18 +4,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:wsal/core/config/app_config.dart';
-import 'package:wsal/core/network/dio_provider.dart';
+import 'package:wsal/core/localization/app_localizations.dart';
+import 'package:wsal/core/network/dio_client.dart';
+import 'package:wsal/core/security/secure_storage_service.dart';
+import 'package:wsal/core/security/token_manager.dart';
 import 'package:wsal/features/beneficiary_registration/presentation/beneficiary_registration_screen.dart';
 import 'package:wsal/features/needs/presentation/needs_list_screen.dart';
 import 'package:wsal/features/needs/presentation/register_need_screen.dart';
 import 'package:wsal/features/service_requests/presentation/create_service_request_screen.dart';
 import 'package:wsal/features/service_requests/presentation/service_requests_screen.dart';
 import 'package:wsal/shared/models/feature_models.dart';
+import 'package:wsal/shared/providers/app_providers.dart';
+import 'package:wsal/shared/services/session_event_bus.dart';
 
-class _OfflineDio extends Mock implements Dio {}
+class _MockDio extends Mock implements Dio {}
 
-Dio _offlineDio() {
-  final dio = _OfflineDio();
+DioClient _offlineDioClient() {
+  final dio = _MockDio();
+  when(() => dio.options).thenReturn(BaseOptions());
+  when(() => dio.interceptors).thenReturn(Interceptors());
   final err = DioException(
     requestOptions: RequestOptions(path: '/'),
     type: DioExceptionType.connectionError,
@@ -41,7 +48,16 @@ Dio _offlineDio() {
       options: any(named: 'options'),
     ),
   ).thenThrow(err);
-  return dio;
+
+  return DioClient(
+    config: const AppConfig(
+      environment: AppEnvironment.development,
+      apiBaseUrl: 'http://localhost:8000/api/v1',
+    ),
+    tokenManager: TokenManager(InMemorySecureStorageService()),
+    sessionEventBus: SessionEventBus(),
+    dio: dio,
+  );
 }
 
 Widget _wrapTestApp(Widget home) {
@@ -51,15 +67,17 @@ Widget _wrapTestApp(Widget home) {
         const AppConfig(
           environment: AppEnvironment.development,
           apiBaseUrl: 'http://localhost:8000/api/v1',
-          allowDemoFallback: true,
         ),
       ),
-      dioProvider.overrideWithValue(_offlineDio()),
+      dioClientProvider.overrideWithValue(_offlineDioClient()),
     ],
     child: MaterialApp(
       locale: const Locale('en'),
-      supportedLocales: const [Locale('en'), Locale('ar')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
       home: home,
     ),
   );
@@ -67,14 +85,13 @@ Widget _wrapTestApp(Widget home) {
 
 void main() {
   testWidgets(
-    'Beneficiary Registration validates required fields, supports adding household members, consent, and emits unique ref#',
+    'Beneficiary Registration validates fields, adds household member safely without disposal crash, requires consent, and emits unique ref#',
     (WidgetTester tester) async {
       await tester.pumpWidget(
         _wrapTestApp(const BeneficiaryRegistrationScreen()),
       );
       await tester.pumpAndSettle();
 
-      // Fill family information
       await tester.enterText(
         find.byKey(const Key('reg_head_name')),
         'Ahmad Al-Khatib',
@@ -84,37 +101,48 @@ void main() {
         'Al-Khatib',
       );
 
-      // Add a household member via dialog
+      // Add a household member via StatefulWidget dialog
       await tester.ensureVisible(find.byKey(const Key('reg_add_member_btn')));
       await tester.tap(find.byKey(const Key('reg_add_member_btn')));
       await tester.pumpAndSettle();
 
-      final dialogFields = find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.byType(TextFormField),
+      await tester.enterText(
+        find.byKey(const Key('member_name_field')),
+        'Lina Al-Khatib',
       );
-      await tester.enterText(dialogFields.at(0), 'Lina Al-Khatib');
-      await tester.enterText(dialogFields.at(1), 'Daughter');
-      await tester.enterText(dialogFields.at(2), '9');
-      await tester.tap(find.text('Add Member'));
+      await tester.enterText(
+        find.byKey(const Key('member_relation_field')),
+        'Daughter',
+      );
+      await tester.enterText(find.byKey(const Key('member_age_field')), '9');
+      await tester.tap(find.byKey(const Key('member_confirm_add_btn')));
       await tester.pumpAndSettle();
 
       expect(find.text('Lina Al-Khatib'), findsOneWidget);
 
-      // Enter phone contact
-      await tester.ensureVisible(find.byKey(const Key('reg_phone')));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('reg_phone')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.enterText(
         find.byKey(const Key('reg_phone')),
         '+970 59 555 1234',
       );
 
-      // Grant required data storage consent
-      await tester.ensureVisible(find.byKey(const Key('reg_consent_storage')));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('reg_consent_storage')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(find.byKey(const Key('reg_consent_storage')));
       await tester.pumpAndSettle();
 
-      // Submit registration
-      await tester.ensureVisible(find.byKey(const Key('reg_submit_btn')));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('reg_submit_btn')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(find.byKey(const Key('reg_submit_btn')));
       await tester.pumpAndSettle();
 
@@ -123,7 +151,7 @@ void main() {
     },
   );
 
-  testWidgets('Needs Management lists needs and validates new need submission', (
+  testWidgets('Needs Management lists registered needs', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(_wrapTestApp(const NeedsListScreen()));
@@ -131,14 +159,20 @@ void main() {
 
     expect(find.text('Needs Management'), findsOneWidget);
     expect(find.text('ND-2026-101'), findsOneWidget);
+  });
 
-    // Register Need validation test
+  testWidgets('RegisterNeedScreen validates short description', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(_wrapTestApp(const RegisterNeedScreen()));
     await tester.pumpAndSettle();
 
-    // Too-short description triggers validator
-    await tester.enterText(find.byKey(const Key('need_description_field')), 'Short');
-    await tester.ensureVisible(find.byKey(const Key('need_submit_btn')));
+    await tester.enterText(
+      find.byKey(const Key('need_description_field')),
+      'Short',
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, -350));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('need_submit_btn')));
     await tester.pumpAndSettle();
 
@@ -167,17 +201,24 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Service Requests'), findsOneWidget);
-      expect(find.text('Chronic Care & Prescription Consultation'), findsOneWidget);
-
-      await tester.pumpWidget(_wrapTestApp(const CreateServiceRequestScreen()));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Healthcare'), findsOneWidget);
-      expect(find.text('Education'), findsOneWidget);
-      expect(find.text('Legal Assistance'), findsOneWidget);
-      expect(find.text('Psychological Support'), findsOneWidget);
-      expect(find.text('Accessibility Services'), findsOneWidget);
-      expect(find.text('Other Humanitarian Services'), findsOneWidget);
+      expect(
+        find.text('Chronic Care & Prescription Consultation'),
+        findsOneWidget,
+      );
     },
   );
+
+  testWidgets('CreateServiceRequestScreen exposes all 6 service categories', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(_wrapTestApp(const CreateServiceRequestScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Healthcare'), findsOneWidget);
+    expect(find.text('Education'), findsOneWidget);
+    expect(find.text('Legal Assistance'), findsOneWidget);
+    expect(find.text('Psychological Support'), findsOneWidget);
+    expect(find.text('Accessibility Services'), findsOneWidget);
+    expect(find.text('Other Humanitarian Services'), findsOneWidget);
+  });
 }

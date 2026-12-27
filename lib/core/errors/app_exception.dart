@@ -1,4 +1,4 @@
-/// Base typed exception hierarchy aligned with Core Agent (`feature/flutter`).
+/// Base typed exception hierarchy used across networking, security, and features.
 sealed class AppException implements Exception {
   const AppException({
     required this.message,
@@ -17,6 +17,7 @@ sealed class AppException implements Exception {
       '$runtimeType(code: $code, statusCode: $statusCode, message: $message)';
 }
 
+/// Connectivity, DNS, SSL, or timeout failures.
 final class NetworkException extends AppException {
   const NetworkException({
     required super.message,
@@ -28,6 +29,7 @@ final class NetworkException extends AppException {
   final bool isTimeout;
 }
 
+/// HTTP 401 — Invalid credentials or expired/revoked session.
 final class UnauthorizedException extends AppException {
   const UnauthorizedException({
     required super.message,
@@ -40,6 +42,7 @@ final class UnauthorizedException extends AppException {
   final bool isSessionExpired;
 }
 
+/// HTTP 403 — Backend authorization/RBAC denial.
 final class ForbiddenException extends AppException {
   const ForbiddenException({
     required super.message,
@@ -49,6 +52,7 @@ final class ForbiddenException extends AppException {
   });
 }
 
+/// HTTP 400 / 422 — Input or business-rule validation failure.
 final class ValidationException extends AppException {
   const ValidationException({
     required super.message,
@@ -61,6 +65,7 @@ final class ValidationException extends AppException {
   final Map<String, List<String>> fieldErrors;
 }
 
+/// HTTP 404 — Requested resource not found.
 final class NotFoundException extends AppException {
   const NotFoundException({
     required super.message,
@@ -70,6 +75,7 @@ final class NotFoundException extends AppException {
   });
 }
 
+/// HTTP 409 — Duplicate or conflicting state (e.g. email already registered).
 final class ConflictException extends AppException {
   const ConflictException({
     required super.message,
@@ -79,6 +85,7 @@ final class ConflictException extends AppException {
   });
 }
 
+/// HTTP 429 — Too many requests.
 final class RateLimitException extends AppException {
   const RateLimitException({
     required super.message,
@@ -88,6 +95,7 @@ final class RateLimitException extends AppException {
   });
 }
 
+/// HTTP 5xx — Unexpected backend/server failure.
 final class ServerException extends AppException {
   const ServerException({
     required super.message,
@@ -97,6 +105,7 @@ final class ServerException extends AppException {
   });
 }
 
+/// Local secure storage or serialization error.
 final class StorageException extends AppException {
   const StorageException({
     required super.message,
@@ -105,6 +114,7 @@ final class StorageException extends AppException {
   });
 }
 
+/// Missing or invalid runtime configuration (e.g. missing API_BASE_URL).
 final class ConfigurationException extends AppException {
   const ConfigurationException({
     required super.message,
@@ -113,6 +123,7 @@ final class ConfigurationException extends AppException {
   });
 }
 
+/// Catch-all for unexpected failures.
 final class UnknownException extends AppException {
   const UnknownException({
     required super.message,

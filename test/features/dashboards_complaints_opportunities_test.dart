@@ -4,21 +4,65 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:wsal/core/auth/auth_state.dart';
 import 'package:wsal/core/config/app_config.dart';
 import 'package:wsal/core/errors/app_exception.dart';
-import 'package:wsal/core/network/dio_provider.dart';
+import 'package:wsal/core/localization/app_localizations.dart';
+import 'package:wsal/core/network/dio_client.dart';
+import 'package:wsal/core/security/secure_storage_service.dart';
+import 'package:wsal/core/security/token_manager.dart';
+import 'package:wsal/features/auth/data/models/auth_requests.dart';
+import 'package:wsal/features/auth/data/models/auth_session.dart';
+import 'package:wsal/features/auth/data/models/auth_tokens.dart';
+import 'package:wsal/features/auth/domain/repositories/auth_repository.dart';
+import 'package:wsal/features/auth/presentation/providers/auth_controller.dart';
 import 'package:wsal/features/complaints/presentation/confidential_complaints_screen.dart';
-import 'package:wsal/features/notifications/presentation/notifications_screen.dart';
+import 'package:wsal/features/notifications/presentation/screens/notifications_screen.dart';
 import 'package:wsal/features/opportunities/presentation/opportunities_screen.dart';
 import 'package:wsal/shared/data/access_bridge_repository.dart';
 import 'package:wsal/shared/models/feature_models.dart';
+import 'package:wsal/shared/models/user_model.dart';
 import 'package:wsal/shared/models/user_role.dart';
+import 'package:wsal/shared/providers/app_providers.dart';
+import 'package:wsal/shared/services/session_event_bus.dart';
 
-class _OfflineDio extends Mock implements Dio {}
+class _MockDio extends Mock implements Dio {}
 
-Dio _offlineDio() {
-  final dio = _OfflineDio();
+class _StubAuthRepo implements AuthRepository {
+  _StubAuthRepo(this.role);
+
+  UserRole role;
+
+  AuthSession _session() => AuthSession(
+    user: UserModel(
+      id: 'usr-${role.wireValue}',
+      fullName: 'Tester ${role.wireValue}',
+      email: '${role.wireValue}@accessbridge.org',
+      role: role,
+      isVerified: true,
+    ),
+    tokens: const AuthTokens(accessToken: 'tok'),
+  );
+
+  @override
+  Future<AuthSession> login(LoginRequest request) async => _session();
+
+  @override
+  Future<void> logout() async {}
+
+  @override
+  Future<AuthTokens?> refreshSession() async => null;
+
+  @override
+  Future<AuthSession> register(RegisterRequest request) async => _session();
+
+  @override
+  Future<AuthSession?> restoreSession() async => _session();
+}
+
+DioClient _offlineDioClient() {
+  final dio = _MockDio();
+  when(() => dio.options).thenReturn(BaseOptions());
+  when(() => dio.interceptors).thenReturn(Interceptors());
   final err = DioException(
     requestOptions: RequestOptions(path: '/'),
     type: DioExceptionType.connectionError,
@@ -58,7 +102,15 @@ Dio _offlineDio() {
       options: any(named: 'options'),
     ),
   ).thenThrow(err);
-  return dio;
+  return DioClient(
+    config: const AppConfig(
+      environment: AppEnvironment.development,
+      apiBaseUrl: 'http://localhost:8000/api/v1',
+    ),
+    tokenManager: TokenManager(InMemorySecureStorageService()),
+    sessionEventBus: SessionEventBus(),
+    dio: dio,
+  );
 }
 
 void main() {
@@ -66,12 +118,12 @@ void main() {
     test(
       'Repository strictly forbids unauthorized roles from reading confidential complaints queue',
       () async {
+        final client = _offlineDioClient();
         final repo = AccessBridgeRepository(
-          dio: _offlineDio(),
+          dio: client.dio,
           config: const AppConfig(
             environment: AppEnvironment.development,
             apiBaseUrl: 'http://localhost:8000/api/v1',
-            allowDemoFallback: true,
           ),
         );
 
@@ -87,7 +139,6 @@ void main() {
           );
         }
 
-        // Only Super Admin is authorized
         final allowed = await repo.fetchAuthorizedConfidentialQueue(
           UserRole.superAdmin,
         );
@@ -96,42 +147,49 @@ void main() {
     );
 
     testWidgets(
-      'Submits anonymous complaint, returns private ref, tracks status without identity, and hides oversight tab from unauthorized roles',
+      'Submits anonymous complaint, returns private ref, tracks status without identity, and restricts Oversight tab to Super Admin',
       (WidgetTester tester) async {
+        final authRepo = _StubAuthRepo(UserRole.beneficiary);
         final container = ProviderContainer(
           overrides: [
             appConfigProvider.overrideWithValue(
               const AppConfig(
                 environment: AppEnvironment.development,
                 apiBaseUrl: 'http://localhost:8000/api/v1',
-                allowDemoFallback: true,
               ),
             ),
-            dioProvider.overrideWithValue(_offlineDio()),
+            dioClientProvider.overrideWithValue(_offlineDioClient()),
+            authRepositoryProvider.overrideWithValue(authRepo),
           ],
         );
         addTearDown(container.dispose);
+
+        await container.read(authControllerProvider.notifier).bootstrapSession();
 
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
             child: const MaterialApp(
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
               home: ConfidentialComplaintsScreen(),
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        // Default beneficiary role MUST NOT see Oversight tab
         expect(find.text('Oversight'), findsNothing);
 
-        // Submit anonymous complaint
         await tester.enterText(
           find.byKey(const Key('complaint_description_field')),
           'Queue at water station needs priority line for seniors and wheelchair users.',
         );
-        await tester.ensureVisible(find.byKey(const Key('complaint_submit_btn')));
+        await tester.ensureVisible(
+          find.byKey(const Key('complaint_submit_btn')),
+        );
         await tester.tap(find.byKey(const Key('complaint_submit_btn')));
         await tester.pumpAndSettle();
 
@@ -143,7 +201,6 @@ void main() {
             .data!;
         expect(refText, startsWith('CMP-'));
 
-        // Switch to Track Status tab and verify status without exposing identity
         await tester.tap(find.text('Track Status'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('complaint_track_btn')));
@@ -154,10 +211,11 @@ void main() {
           findsOneWidget,
         );
 
-        // Switching to Super Admin reveals authorized Oversight tab
-        container
-            .read(authSessionProvider.notifier)
-            .switchPreviewRole(UserRole.superAdmin);
+        // Authorized Super Admin session unlocks Oversight tab
+        authRepo.role = UserRole.superAdmin;
+        await container
+            .read(authControllerProvider.notifier)
+            .bootstrapSession(force: true);
         await tester.pumpAndSettle();
         expect(find.text('Oversight'), findsOneWidget);
       },
@@ -168,12 +226,12 @@ void main() {
     test(
       'Opening an opportunity URL records externalLinkOpened and NEVER claims confirmedSubmitted',
       () async {
+        final client = _offlineDioClient();
         final repo = AccessBridgeRepository(
-          dio: _offlineDio(),
+          dio: client.dio,
           config: const AppConfig(
             environment: AppEnvironment.development,
             apiBaseUrl: 'http://localhost:8000/api/v1',
-            allowDemoFallback: true,
           ),
         );
 
@@ -190,38 +248,42 @@ void main() {
       },
     );
 
-    testWidgets('Opportunities screen shows registration shortcut and opportunities', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            appConfigProvider.overrideWithValue(
-              const AppConfig(
-                environment: AppEnvironment.development,
-                apiBaseUrl: 'http://localhost:8000/api/v1',
-                allowDemoFallback: true,
+    testWidgets(
+      'Opportunities screen displays registration shortcut and available opportunities',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appConfigProvider.overrideWithValue(
+                const AppConfig(
+                  environment: AppEnvironment.development,
+                  apiBaseUrl: 'http://localhost:8000/api/v1',
+                ),
               ),
+              dioClientProvider.overrideWithValue(_offlineDioClient()),
+            ],
+            child: const MaterialApp(
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
+              home: OpportunitiesScreen(),
             ),
-            dioProvider.overrideWithValue(_offlineDio()),
-          ],
-          child: const MaterialApp(
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: OpportunitiesScreen(),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(
-        find.byKey(const Key('opp_registration_shortcut_btn')),
-        findsOneWidget,
-      );
-      expect(
-        find.text('Emergency University & Vocational Tuition Grant 2026'),
-        findsOneWidget,
-      );
-    });
+        expect(
+          find.byKey(const Key('opp_registration_shortcut_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Emergency University & Vocational Tuition Grant 2026'),
+          findsOneWidget,
+        );
+      },
+    );
   });
 
   group('Notifications read/unread & deep link navigation', () {
@@ -234,32 +296,47 @@ void main() {
         routes: [
           GoRoute(
             path: '/notifications',
-            builder: (_, _) => const NotificationsScreen(),
+            builder: (_, _) => const Scaffold(body: NotificationsScreen()),
           ),
           GoRoute(
             path: '/service-requests/:id',
             builder: (_, state) {
               navigatedTo = '/service-requests/${state.pathParameters['id']}';
-              return Scaffold(body: Text('DeepLinked:${state.pathParameters['id']}'));
+              return Scaffold(
+                body: Text('DeepLinked:${state.pathParameters['id']}'),
+              );
             },
           ),
         ],
       );
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            appConfigProvider.overrideWithValue(
-              const AppConfig(
-                environment: AppEnvironment.development,
-                apiBaseUrl: 'http://localhost:8000/api/v1',
-                allowDemoFallback: true,
-              ),
+      final container = ProviderContainer(
+        overrides: [
+          appConfigProvider.overrideWithValue(
+            const AppConfig(
+              environment: AppEnvironment.development,
+              apiBaseUrl: 'http://localhost:8000/api/v1',
             ),
-            dioProvider.overrideWithValue(_offlineDio()),
-          ],
+          ),
+          dioClientProvider.overrideWithValue(_offlineDioClient()),
+          authRepositoryProvider.overrideWithValue(
+            _StubAuthRepo(UserRole.beneficiary),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(authControllerProvider.notifier).bootstrapSession();
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
           child: MaterialApp.router(
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
             routerConfig: router,
           ),
         ),

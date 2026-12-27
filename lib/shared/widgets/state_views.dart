@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/errors/error_mapper.dart';
-import '../../core/localization/app_localizations.dart';
+import '../../core/widgets/widgets.dart';
 
+/// Thin adapters delegating directly to Core's Material 3 [AppLoadingIndicator],
+/// [AppErrorState], and [AppEmptyState] components.
 class LoadingStateView extends StatelessWidget {
   const LoadingStateView({super.key, this.message});
 
@@ -10,23 +12,7 @@ class LoadingStateView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            Text(
-              message ?? context.s.loading,
-              style: Theme.of(context).textTheme.bodyMedium,
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-      ),
-    );
+    return AppLoadingIndicator(label: message);
   }
 }
 
@@ -43,34 +29,7 @@ class ErrorStateView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mapped = ErrorMapper.fromObject(error);
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 48,
-              color: theme.colorScheme.error,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              mapped.message,
-              style: theme.textTheme.bodyLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh_rounded),
-              label: Text(context.s.retry),
-            ),
-          ],
-        ),
-      ),
-    );
+    return AppErrorState(message: mapped.message, onRetry: onRetry);
   }
 }
 
@@ -90,40 +49,27 @@ class EmptyStateView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 48,
-              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            if (subtitle != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                subtitle!,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ],
-            if (action != null) ...[const SizedBox(height: 16), action!],
-          ],
+    final resolvedSubtitle = subtitle ?? '';
+    if (action == null) {
+      return AppEmptyState(
+        icon: icon,
+        title: title,
+        subtitle: resolvedSubtitle,
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AppEmptyState(
+          icon: icon,
+          title: title,
+          subtitle: resolvedSubtitle,
         ),
-      ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: action!,
+        ),
+      ],
     );
   }
 }

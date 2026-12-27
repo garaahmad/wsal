@@ -2,12 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/localization/app_localizations.dart';
 import '../../../shared/models/feature_models.dart';
 import '../../../shared/widgets/demo_mode_banner.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_badge.dart';
 import '../../shared/feature_providers.dart';
+import '../../shared/localization/feature_strings.dart';
 
 /// Feature 3: Need Detail & Status Tracking screen (also a notification deep-link target).
 class NeedDetailScreen extends ConsumerWidget {

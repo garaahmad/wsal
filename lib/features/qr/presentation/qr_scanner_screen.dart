@@ -4,11 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../core/errors/error_mapper.dart';
-import '../../../core/localization/app_localizations.dart';
-import '../../../core/network/dio_provider.dart';
 import '../../../shared/data/access_bridge_repository.dart';
 import '../../../shared/models/feature_models.dart';
 import '../../../shared/widgets/demo_mode_banner.dart';
+import '../../shared/localization/feature_strings.dart';
 
 /// Feature 12 (Part B): Scan beneficiary QR with device camera (`mobile_scanner`),
 /// verify token via backend API (`POST /qr/verify`), and clearly handle valid,
@@ -96,7 +95,7 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
   Widget build(BuildContext context) {
     final s = context.s;
     final theme = Theme.of(context);
-    final config = ref.watch(appConfigProvider);
+    final allowPreview = ref.watch(allowIntegrationAdapterFallbackProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -227,7 +226,7 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
                       ),
                     ),
                   ),
-                  if (config.allowDemoFallback) ...[
+                  if (allowPreview) ...[
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,

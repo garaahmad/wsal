@@ -5,10 +5,17 @@ import 'app_exception.dart';
 /// Translates low-level [DioException] and runtime errors into typed [AppException].
 abstract final class ErrorMapper {
   static AppException fromObject(Object error) {
-    if (error is AppException) return error;
-    if (error is DioException) return fromDioException(error);
+    if (error is AppException) {
+      return error;
+    }
+    if (error is DioException) {
+      return fromDioException(error);
+    }
     if (error is StateError) {
-      return ConfigurationException(message: error.message, cause: error);
+      return ConfigurationException(
+        message: error.message,
+        cause: error,
+      );
     }
     return UnknownException(
       message: 'An unexpected error occurred. Please try again.',
@@ -33,8 +40,7 @@ abstract final class ErrorMapper {
         );
       case DioExceptionType.connectionError:
         return NetworkException(
-          message:
-              'Unable to reach the server. Please check your internet connection.',
+          message: 'Unable to reach the server. Please check your internet connection.',
           cause: error,
         );
       case DioExceptionType.badCertificate:
@@ -73,8 +79,7 @@ abstract final class ErrorMapper {
       case 400:
       case 422:
         return ValidationException(
-          message:
-              extractedMessage ??
+          message: extractedMessage ??
               'Please review the submitted information and try again.',
           fieldErrors: fieldErrors,
           code: extractedCode ?? 'validation_error',
@@ -83,17 +88,14 @@ abstract final class ErrorMapper {
         );
       case 401:
         return UnauthorizedException(
-          message:
-              extractedMessage ??
-              'Authentication required. Please sign in again.',
+          message: extractedMessage ?? 'Authentication required. Please sign in again.',
           code: extractedCode ?? 'unauthorized',
           statusCode: 401,
           cause: cause,
         );
       case 403:
         return ForbiddenException(
-          message:
-              extractedMessage ??
+          message: extractedMessage ??
               'You do not have permission to perform this action.',
           code: extractedCode ?? 'forbidden',
           statusCode: 403,
@@ -108,16 +110,15 @@ abstract final class ErrorMapper {
         );
       case 409:
         return ConflictException(
-          message:
-              extractedMessage ?? 'This record conflicts with existing data.',
+          message: extractedMessage ??
+              'This record conflicts with existing data.',
           code: extractedCode ?? 'conflict',
           statusCode: 409,
           cause: cause,
         );
       case 429:
         return RateLimitException(
-          message:
-              extractedMessage ??
+          message: extractedMessage ??
               'Too many requests. Please wait a moment and try again.',
           code: extractedCode ?? 'rate_limited',
           statusCode: 429,
@@ -126,8 +127,7 @@ abstract final class ErrorMapper {
       default:
         if (statusCode >= 500) {
           return ServerException(
-            message:
-                extractedMessage ??
+            message: extractedMessage ??
                 'The server encountered an error. Please try again later.',
             code: extractedCode ?? 'server_error',
             statusCode: statusCode,
@@ -135,8 +135,8 @@ abstract final class ErrorMapper {
           );
         }
         return UnknownException(
-          message:
-              extractedMessage ?? 'Request failed with status $statusCode.',
+          message: extractedMessage ??
+              'Request failed with status $statusCode.',
           code: extractedCode ?? 'http_$statusCode',
           statusCode: statusCode,
           cause: cause,
@@ -185,7 +185,9 @@ abstract final class ErrorMapper {
             .map((item) => item.toString().trim())
             .where((item) => item.isNotEmpty)
             .toList(growable: false);
-        if (messages.isNotEmpty) result[key] = messages;
+        if (messages.isNotEmpty) {
+          result[key] = messages;
+        }
       } else if (value is String && value.trim().isNotEmpty) {
         result[key] = [value.trim()];
       }

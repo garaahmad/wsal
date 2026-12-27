@@ -2,54 +2,75 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
-import '../../core/constants/api_endpoints.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/errors/error_mapper.dart';
-import '../../core/network/dio_provider.dart';
+import '../../core/network/auth_interceptor.dart';
+import '../../features/shared/api/feature_api_endpoints.dart';
+import '../../features/shared/extensions/user_role_permissions.dart';
 import '../models/feature_models.dart';
 import '../models/user_role.dart';
+import '../providers/app_providers.dart';
 import 'demo_fallback_data.dart';
 
-/// Shared repository powering all 13 AccessBridge features through the shared Dio client.
+/// Controls whether non-production builds may fall back to the clearly labeled
+/// Integration Preview Adapter when a backend endpoint is unreachable or not yet deployed.
 ///
-/// Always calls the real backend API first. Only when the backend is unreachable
-/// or an endpoint is not yet implemented AND `config.allowDemoFallback` is true
-/// (non-production) does it return clearly flagged `ApiResult(isDemoFallback: true)` data.
+/// Strictly `false` in `AppEnvironment.production` so production NEVER fabricates data.
+final allowIntegrationAdapterFallbackProvider = Provider<bool>((ref) {
+  final config = ref.watch(appConfigProvider);
+  if (config.isProduction) return false;
+  return const bool.fromEnvironment(
+    'ALLOW_INTEGRATION_PREVIEW_FALLBACK',
+    defaultValue: true,
+  );
+});
+
+/// Shared feature repository integrated directly with Agent 1's [DioClient]
+/// (`dioClientProvider`) and [AppConfig] (`appConfigProvider`).
+///
+/// Every call invokes the real REST endpoint first. Only when an endpoint is
+/// unavailable (network error / timeout / 404 unimplemented) AND
+/// `allowPreviewFallback` is true (strictly non-production) does it delegate to
+/// the clearly labeled [DemoFallbackStore] and mark `ApiResult.isDemoFallback = true`
+/// alongside the exact missing endpoint path in `ApiResult.notice`.
 class AccessBridgeRepository {
   AccessBridgeRepository({
     required this.dio,
     required this.config,
+    bool? allowPreviewFallback,
     DemoFallbackStore? demoStore,
-  }) : _demo = demoStore ?? DemoFallbackStore();
+  }) : _allowPreviewFallback =
+           config.isProduction ? false : (allowPreviewFallback ?? true),
+       _demo = demoStore ?? DemoFallbackStore();
 
   final Dio dio;
   final AppConfig config;
+  final bool _allowPreviewFallback;
   final DemoFallbackStore _demo;
 
-  Dio get _dio => dio;
-  AppConfig get _config => config;
-
-  bool _canUseDemoFallback(Object error) {
-    if (!_config.allowDemoFallback) return false;
+  bool _canUsePreviewAdapter(Object error) {
+    if (config.isProduction || !_allowPreviewFallback) return false;
     final mapped = ErrorMapper.fromObject(error);
     return mapped is NetworkException ||
         mapped is NotFoundException ||
         mapped is ConfigurationException;
   }
 
-  Future<ApiResult<T>> _withBackendOrDemo<T>({
+  Future<ApiResult<T>> _withBackendOrPreviewAdapter<T>({
+    required String endpointLabel,
     required Future<T> Function() remoteCall,
-    required T Function() demoFallback,
+    required T Function() previewAdapter,
   }) async {
     try {
       final result = await remoteCall();
       return ApiResult<T>(data: result);
     } catch (error) {
-      if (_canUseDemoFallback(error)) {
+      if (_canUsePreviewAdapter(error)) {
         return ApiResult<T>(
-          data: demoFallback(),
+          data: previewAdapter(),
           isDemoFallback: true,
-          notice: ErrorMapper.fromObject(error).message,
+          notice:
+              '$endpointLabel — ${ErrorMapper.fromObject(error).message}',
         );
       }
       throw ErrorMapper.fromObject(error);
@@ -61,10 +82,11 @@ class AccessBridgeRepository {
   // ---------------------------------------------------------------------------
 
   Future<ApiResult<BeneficiaryDashboardData>> fetchBeneficiaryDashboard() {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.beneficiaryDashboard}',
       remoteCall: () async {
-        final response = await _dio.get<Map<String, dynamic>>(
-          ApiEndpoints.beneficiaryDashboard,
+        final response = await dio.get<Map<String, dynamic>>(
+          FeatureApiEndpoints.beneficiaryDashboard,
         );
         final json = response.data ?? const <String, dynamic>{};
         final profile = BeneficiaryProfile.fromJson(
@@ -92,10 +114,13 @@ class AccessBridgeRepository {
           unreadNotifications: unread,
         );
       },
-      demoFallback: () => BeneficiaryDashboardData(
+      previewAdapter: () => BeneficiaryDashboardData(
         profile: _demo.beneficiaryProfile,
         needs: _demo.needs
-            .where((n) => n.beneficiaryRef == _demo.beneficiaryProfile.referenceNumber)
+            .where(
+              (n) =>
+                  n.beneficiaryRef == _demo.beneficiaryProfile.referenceNumber,
+            )
             .toList(growable: false),
         serviceRequests: List<ServiceRequestItem>.unmodifiable(
           _demo.serviceRequests,
@@ -107,9 +132,10 @@ class AccessBridgeRepository {
   }
 
   Future<ApiResult<List<ShelterInfo>>> fetchShelters() {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.shelters}',
       remoteCall: () async {
-        final response = await _dio.get<dynamic>(ApiEndpoints.shelters);
+        final response = await dio.get<dynamic>(FeatureApiEndpoints.shelters);
         final list = _extractList(response.data);
         return list
             .map(
@@ -117,7 +143,8 @@ class AccessBridgeRepository {
                 id: (j['id'] ?? '').toString(),
                 name: (j['name'] ?? '').toString(),
                 region: (j['region'] ?? '').toString(),
-                capacityFamilies: (j['capacity_families'] as num?)?.toInt() ?? 0,
+                capacityFamilies:
+                    (j['capacity_families'] as num?)?.toInt() ?? 0,
                 registeredFamiliesCount:
                     (j['registered_families_count'] as num?)?.toInt() ?? 0,
                 managerName: (j['manager_name'] ?? '').toString(),
@@ -129,17 +156,18 @@ class AccessBridgeRepository {
             )
             .toList(growable: false);
       },
-      demoFallback: () => List<ShelterInfo>.unmodifiable(_demo.shelters),
+      previewAdapter: () => List<ShelterInfo>.unmodifiable(_demo.shelters),
     );
   }
 
   Future<ApiResult<BeneficiaryProfile>> registerBeneficiary(
     BeneficiaryRegistrationPayload payload,
   ) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.beneficiaryRegister}',
       remoteCall: () async {
-        final response = await _dio.post<Map<String, dynamic>>(
-          ApiEndpoints.beneficiaryRegister,
+        final response = await dio.post<Map<String, dynamic>>(
+          FeatureApiEndpoints.beneficiaryRegister,
           data: payload.toJson(),
         );
         final data = response.data ?? const <String, dynamic>{};
@@ -147,7 +175,7 @@ class AccessBridgeRepository {
           (data['beneficiary'] as Map<String, dynamic>?) ?? data,
         );
       },
-      demoFallback: () {
+      previewAdapter: () {
         final ref = _demo.generateRef('AB-2026');
         final created = BeneficiaryProfile(
           id: 'ben-${DateTime.now().millisecondsSinceEpoch}',
@@ -185,10 +213,9 @@ class AccessBridgeRepository {
               referenceCode: _demo.generateRef('ND'),
               category: category,
               urgency: UrgencyLevel.medium,
-              description:
-                  payload.specialNotes?.isNotEmpty == true
-                      ? payload.specialNotes!
-                      : 'Registered during family intake (${category.labelEn}).',
+              description: payload.specialNotes?.isNotEmpty == true
+                  ? payload.specialNotes!
+                  : 'Registered during family intake (${category.labelEn}).',
               status: RequestStatus.submitted,
               createdAt: DateTime.now(),
               beneficiaryRef: ref,
@@ -206,19 +233,20 @@ class AccessBridgeRepository {
   // ---------------------------------------------------------------------------
 
   Future<ApiResult<List<NeedItem>>> fetchNeeds({NeedCategory? category}) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.needs}',
       remoteCall: () async {
-        final response = await _dio.get<dynamic>(
-          ApiEndpoints.needs,
+        final response = await dio.get<dynamic>(
+          FeatureApiEndpoints.needs,
           queryParameters: {
             if (category != null) 'category': category.wireValue,
           },
         );
-        return _extractList(response.data)
-            .map(NeedItem.fromJson)
-            .toList(growable: false);
+        return _extractList(
+          response.data,
+        ).map(NeedItem.fromJson).toList(growable: false);
       },
-      demoFallback: () {
+      previewAdapter: () {
         final filtered = category == null
             ? _demo.needs
             : _demo.needs.where((n) => n.category == category);
@@ -228,14 +256,15 @@ class AccessBridgeRepository {
   }
 
   Future<ApiResult<NeedItem?>> fetchNeedById(String id) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.needDetail(id)}',
       remoteCall: () async {
-        final response = await _dio.get<Map<String, dynamic>>(
-          ApiEndpoints.needDetail(id),
+        final response = await dio.get<Map<String, dynamic>>(
+          FeatureApiEndpoints.needDetail(id),
         );
         return response.data == null ? null : NeedItem.fromJson(response.data!);
       },
-      demoFallback: () {
+      previewAdapter: () {
         for (final item in _demo.needs) {
           if (item.id == id) return item;
         }
@@ -250,7 +279,8 @@ class AccessBridgeRepository {
     required String description,
     List<DocumentAttachment> attachments = const [],
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.needs}',
       remoteCall: () async {
         final hasLocalFiles = attachments.any(
           (a) => a.path != null && a.path!.isNotEmpty,
@@ -284,13 +314,13 @@ class AccessBridgeRepository {
             'attachments': attachments.map((a) => a.toJson()).toList(),
           };
         }
-        final response = await _dio.post<Map<String, dynamic>>(
-          ApiEndpoints.needs,
+        final response = await dio.post<Map<String, dynamic>>(
+          FeatureApiEndpoints.needs,
           data: body,
         );
         return NeedItem.fromJson(response.data ?? const {});
       },
-      demoFallback: () {
+      previewAdapter: () {
         final created = NeedItem(
           id: 'nd-${DateTime.now().millisecondsSinceEpoch}',
           referenceCode: _demo.generateRef('ND'),
@@ -316,19 +346,20 @@ class AccessBridgeRepository {
   Future<ApiResult<List<ServiceRequestItem>>> fetchServiceRequests({
     ServiceRequestCategory? category,
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.serviceRequests}',
       remoteCall: () async {
-        final response = await _dio.get<dynamic>(
-          ApiEndpoints.serviceRequests,
+        final response = await dio.get<dynamic>(
+          FeatureApiEndpoints.serviceRequests,
           queryParameters: {
             if (category != null) 'category': category.wireValue,
           },
         );
-        return _extractList(response.data)
-            .map(ServiceRequestItem.fromJson)
-            .toList(growable: false);
+        return _extractList(
+          response.data,
+        ).map(ServiceRequestItem.fromJson).toList(growable: false);
       },
-      demoFallback: () {
+      previewAdapter: () {
         final filtered = category == null
             ? _demo.serviceRequests
             : _demo.serviceRequests.where((r) => r.category == category);
@@ -338,16 +369,17 @@ class AccessBridgeRepository {
   }
 
   Future<ApiResult<ServiceRequestItem?>> fetchServiceRequestById(String id) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.serviceRequestDetail(id)}',
       remoteCall: () async {
-        final response = await _dio.get<Map<String, dynamic>>(
-          ApiEndpoints.serviceRequestDetail(id),
+        final response = await dio.get<Map<String, dynamic>>(
+          FeatureApiEndpoints.serviceRequestDetail(id),
         );
         return response.data == null
             ? null
             : ServiceRequestItem.fromJson(response.data!);
       },
-      demoFallback: () {
+      previewAdapter: () {
         for (final item in _demo.serviceRequests) {
           if (item.id == id) return item;
         }
@@ -364,10 +396,11 @@ class AccessBridgeRepository {
     String? shelterName,
     List<DocumentAttachment> attachments = const [],
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.serviceRequests}',
       remoteCall: () async {
-        final response = await _dio.post<Map<String, dynamic>>(
-          ApiEndpoints.serviceRequests,
+        final response = await dio.post<Map<String, dynamic>>(
+          FeatureApiEndpoints.serviceRequests,
           data: {
             'category': category.wireValue,
             'title': title,
@@ -379,7 +412,7 @@ class AccessBridgeRepository {
         );
         return ServiceRequestItem.fromJson(response.data ?? const {});
       },
-      demoFallback: () {
+      previewAdapter: () {
         final created = ServiceRequestItem(
           id: 'sr-${DateTime.now().millisecondsSinceEpoch}',
           referenceCode: _demo.generateRef('SR'),
@@ -402,26 +435,32 @@ class AccessBridgeRepository {
   // 5. CONFIDENTIAL COMPLAINTS (STRICT ANONYMITY + RBAC GUARD)
   // ---------------------------------------------------------------------------
 
-  /// Submits a strictly anonymous complaint.
-  /// `extra: {'skipAuth': true}` guarantees no bearer token or identity header is sent.
+  /// Submits a strictly anonymous complaint using Core's `AuthInterceptor.skipAuthKey`
+  /// so no Bearer token or personal identity header is ever sent.
   Future<ApiResult<ComplaintReceipt>> submitAnonymousComplaint({
     required String category,
     required String description,
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.anonymousComplaints}',
       remoteCall: () async {
-        final response = await _dio.post<Map<String, dynamic>>(
-          ApiEndpoints.anonymousComplaints,
+        final response = await dio.post<Map<String, dynamic>>(
+          FeatureApiEndpoints.anonymousComplaints,
           data: {
             'category': category,
             'description': description,
             'anonymous': true,
           },
-          options: Options(extra: const {'skipAuth': true}),
+          options: Options(
+            extra: const <String, dynamic>{
+              AuthInterceptor.skipAuthKey: true,
+              AuthInterceptor.skipAuthRefreshKey: true,
+            },
+          ),
         );
         return ComplaintReceipt.fromJson(response.data ?? const {});
       },
-      demoFallback: () {
+      previewAdapter: () {
         final ref = _demo.generateRef('CMP');
         final now = DateTime.now();
         _demo.complaints.insert(
@@ -446,21 +485,26 @@ class AccessBridgeRepository {
     );
   }
 
-  /// Looks up complaint status strictly by private tracking reference (no identity exposed).
   Future<ApiResult<ComplaintTrackingInfo?>> trackAnonymousComplaint(
     String trackingReference,
   ) {
     final normalized = trackingReference.trim().toUpperCase();
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.trackComplaint(normalized)}',
       remoteCall: () async {
-        final response = await _dio.get<Map<String, dynamic>>(
-          ApiEndpoints.trackComplaint(normalized),
-          options: Options(extra: const {'skipAuth': true}),
+        final response = await dio.get<Map<String, dynamic>>(
+          FeatureApiEndpoints.trackComplaint(normalized),
+          options: Options(
+            extra: const <String, dynamic>{
+              AuthInterceptor.skipAuthKey: true,
+              AuthInterceptor.skipAuthRefreshKey: true,
+            },
+          ),
         );
         if (response.data == null) return null;
         return ComplaintTrackingInfo.fromJson(response.data!);
       },
-      demoFallback: () {
+      previewAdapter: () {
         for (final c in _demo.complaints) {
           if (c.trackingReference.toUpperCase() == normalized) {
             return ComplaintTrackingInfo(
@@ -478,8 +522,6 @@ class AccessBridgeRepository {
     );
   }
 
-  /// Returns anonymized confidential cases ONLY for authorized oversight roles (`superAdmin`).
-  /// Throws [ForbiddenException] for all unauthorized roles — never exposes complaints!
   Future<ApiResult<List<ConfidentialComplaintCase>>>
   fetchAuthorizedConfidentialQueue(UserRole role) async {
     if (!role.canReviewConfidentialComplaints) {
@@ -489,10 +531,11 @@ class AccessBridgeRepository {
       );
     }
 
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.confidentialComplaintQueue}',
       remoteCall: () async {
-        final response = await _dio.get<dynamic>(
-          ApiEndpoints.confidentialComplaintQueue,
+        final response = await dio.get<dynamic>(
+          FeatureApiEndpoints.confidentialComplaintQueue,
         );
         return _extractList(response.data)
             .map(
@@ -509,7 +552,7 @@ class AccessBridgeRepository {
             )
             .toList(growable: false);
       },
-      demoFallback: () =>
+      previewAdapter: () =>
           List<ConfidentialComplaintCase>.unmodifiable(_demo.complaints),
     );
   }
@@ -519,10 +562,11 @@ class AccessBridgeRepository {
   // ---------------------------------------------------------------------------
 
   Future<ApiResult<OrganizationDashboardData>> fetchOrganizationDashboard() {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.organizationDashboard}',
       remoteCall: () async {
-        final response = await _dio.get<Map<String, dynamic>>(
-          ApiEndpoints.organizationDashboard,
+        final response = await dio.get<Map<String, dynamic>>(
+          FeatureApiEndpoints.organizationDashboard,
         );
         final json = response.data ?? const <String, dynamic>{};
         return OrganizationDashboardData(
@@ -558,7 +602,7 @@ class AccessBridgeRepository {
           coverageStats: _demo.coverageStats,
         );
       },
-      demoFallback: () => OrganizationDashboardData(
+      previewAdapter: () => OrganizationDashboardData(
         profile: _demo.orgProfile,
         incomingReferrals: List<IncomingReferral>.unmodifiable(
           _demo.incomingReferrals,
@@ -579,15 +623,18 @@ class AccessBridgeRepository {
     required String referralId,
     required RequestStatus newStatus,
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'PATCH ${FeatureApiEndpoints.referralAction(referralId)}',
       remoteCall: () async {
-        await _dio.patch<void>(
-          ApiEndpoints.referralAction(referralId),
+        await dio.patch<void>(
+          FeatureApiEndpoints.referralAction(referralId),
           data: {'status': newStatus.wireValue},
         );
       },
-      demoFallback: () {
-        final idx = _demo.incomingReferrals.indexWhere((r) => r.id == referralId);
+      previewAdapter: () {
+        final idx = _demo.incomingReferrals.indexWhere(
+          (r) => r.id == referralId,
+        );
         if (idx != -1) {
           _demo.incomingReferrals[idx] = _demo.incomingReferrals[idx].copyWith(
             status: newStatus,
@@ -598,11 +645,12 @@ class AccessBridgeRepository {
   }
 
   Future<ApiResult<void>> claimUncoveredNeed(String needId) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.claimNeed(needId)}',
       remoteCall: () async {
-        await _dio.post<void>('${ApiEndpoints.needDetail(needId)}/claim');
+        await dio.post<void>(FeatureApiEndpoints.claimNeed(needId));
       },
-      demoFallback: () {
+      previewAdapter: () {
         final idx = _demo.needs.indexWhere((n) => n.id == needId);
         if (idx != -1) {
           _demo.needs[idx] = _demo.needs[idx].copyWith(
@@ -619,14 +667,16 @@ class AccessBridgeRepository {
     String serviceId,
     bool isAvailable,
   ) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel:
+          'PATCH ${FeatureApiEndpoints.organizationServiceToggle(serviceId)}',
       remoteCall: () async {
-        await _dio.patch<void>(
-          '${ApiEndpoints.organizationServices}/$serviceId',
+        await dio.patch<void>(
+          FeatureApiEndpoints.organizationServiceToggle(serviceId),
           data: {'is_available': isAvailable},
         );
       },
-      demoFallback: () {
+      previewAdapter: () {
         final idx = _demo.orgServices.indexWhere((s) => s.id == serviceId);
         if (idx != -1) {
           _demo.orgServices[idx] = _demo.orgServices[idx].copyWith(
@@ -645,10 +695,11 @@ class AccessBridgeRepository {
     String? notes,
     bool verifiedByQr = false,
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.aidDistributions}',
       remoteCall: () async {
-        final response = await _dio.post<Map<String, dynamic>>(
-          ApiEndpoints.aidDistributions,
+        final response = await dio.post<Map<String, dynamic>>(
+          FeatureApiEndpoints.aidDistributions,
           data: {
             'beneficiary_ref': beneficiaryRef,
             'aid_type': aidType,
@@ -660,7 +711,7 @@ class AccessBridgeRepository {
         );
         return AidDistributionRecord.fromJson(response.data ?? const {});
       },
-      demoFallback: () {
+      previewAdapter: () {
         final record = AidDistributionRecord(
           id: 'aid-${DateTime.now().millisecondsSinceEpoch}',
           beneficiaryRef: beneficiaryRef,
@@ -683,18 +734,21 @@ class AccessBridgeRepository {
   // 7. SHELTER MANAGER DASHBOARD
   // ---------------------------------------------------------------------------
 
-  Future<ApiResult<ShelterManagerDashboardData>> fetchShelterManagerDashboard() {
-    return _withBackendOrDemo(
+  Future<ApiResult<ShelterManagerDashboardData>>
+  fetchShelterManagerDashboard() {
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.shelterManagerDashboard}',
       remoteCall: () async {
-        final response = await _dio.get<Map<String, dynamic>>(
-          ApiEndpoints.shelterManagerDashboard,
+        final response = await dio.get<Map<String, dynamic>>(
+          FeatureApiEndpoints.shelterManagerDashboard,
         );
         final json = response.data ?? const <String, dynamic>{};
         return ShelterManagerDashboardData(
           shelter: _demo.shelters.first,
           families: _demo.registeredFamilies,
           totalNeedsCount:
-              (json['total_needs_count'] as num?)?.toInt() ?? _demo.needs.length,
+              (json['total_needs_count'] as num?)?.toInt() ??
+              _demo.needs.length,
           urgentCases: ((json['urgent_cases'] as List?) ?? const [])
               .whereType<Map<String, dynamic>>()
               .map(NeedItem.fromJson)
@@ -707,7 +761,7 @@ class AccessBridgeRepository {
           fieldVisits: _demo.fieldVisits,
         );
       },
-      demoFallback: () => ShelterManagerDashboardData(
+      previewAdapter: () => ShelterManagerDashboardData(
         shelter: _demo.shelters.first,
         families: List<RegisteredFamilySummary>.unmodifiable(
           _demo.registeredFamilies,
@@ -735,15 +789,19 @@ class AccessBridgeRepository {
     required String duplicateId,
     required String resolution,
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel:
+          'POST ${FeatureApiEndpoints.resolveDuplicate(duplicateId)}',
       remoteCall: () async {
-        await _dio.post<void>(
-          ApiEndpoints.resolveDuplicate(duplicateId),
+        await dio.post<void>(
+          FeatureApiEndpoints.resolveDuplicate(duplicateId),
           data: {'resolution': resolution},
         );
       },
-      demoFallback: () {
-        final idx = _demo.duplicateAlerts.indexWhere((d) => d.id == duplicateId);
+      previewAdapter: () {
+        final idx = _demo.duplicateAlerts.indexWhere(
+          (d) => d.id == duplicateId,
+        );
         if (idx != -1) {
           _demo.duplicateAlerts[idx] = _demo.duplicateAlerts[idx].copyWith(
             resolvedAction: resolution,
@@ -760,10 +818,11 @@ class AccessBridgeRepository {
     required DateTime requestedDate,
     required int teamSize,
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.fieldVisitRequests}',
       remoteCall: () async {
-        final response = await _dio.post<Map<String, dynamic>>(
-          ApiEndpoints.fieldVisitRequests,
+        final response = await dio.post<Map<String, dynamic>>(
+          FeatureApiEndpoints.fieldVisitRequests,
           data: {
             'shelter_name': shelterName,
             'organization_name': organizationName,
@@ -784,7 +843,7 @@ class AccessBridgeRepository {
           teamSize: teamSize,
         );
       },
-      demoFallback: () {
+      previewAdapter: () {
         final visit = FieldVisitRequest(
           id: 'fv-${DateTime.now().millisecondsSinceEpoch}',
           shelterName: shelterName,
@@ -805,10 +864,11 @@ class AccessBridgeRepository {
   // ---------------------------------------------------------------------------
 
   Future<ApiResult<SuperAdminDashboardData>> fetchSuperAdminDashboard() {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.superAdminDashboard}',
       remoteCall: () async {
-        final response = await _dio.get<Map<String, dynamic>>(
-          ApiEndpoints.superAdminDashboard,
+        final response = await dio.get<Map<String, dynamic>>(
+          FeatureApiEndpoints.superAdminDashboard,
         );
         final j = response.data ?? const <String, dynamic>{};
         return SuperAdminDashboardData(
@@ -830,7 +890,7 @@ class AccessBridgeRepository {
           recentActivity: _demo.systemActivity,
         );
       },
-      demoFallback: () => SuperAdminDashboardData(
+      previewAdapter: () => SuperAdminDashboardData(
         totalBeneficiaries: 452,
         totalOrganizations: _demo.adminOrganizations.length,
         totalShelters: _demo.shelters.length,
@@ -864,17 +924,18 @@ class AccessBridgeRepository {
     required bool approve,
     String? note,
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.fieldVisitDecision(visitId)}',
       remoteCall: () async {
-        await _dio.post<void>(
-          ApiEndpoints.fieldVisitDecision(visitId),
+        await dio.post<void>(
+          FeatureApiEndpoints.fieldVisitDecision(visitId),
           data: {
             'decision': approve ? 'approved' : 'rejected',
             if (note != null && note.isNotEmpty) 'note': note,
           },
         );
       },
-      demoFallback: () {
+      previewAdapter: () {
         final idx = _demo.fieldVisits.indexWhere((v) => v.id == visitId);
         if (idx != -1) {
           _demo.fieldVisits[idx] = _demo.fieldVisits[idx].copyWith(
@@ -904,14 +965,16 @@ class AccessBridgeRepository {
     required String organizationId,
     required String status,
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel:
+          'PATCH ${FeatureApiEndpoints.organizationStatus(organizationId)}',
       remoteCall: () async {
-        await _dio.patch<void>(
-          ApiEndpoints.organizationStatus(organizationId),
+        await dio.patch<void>(
+          FeatureApiEndpoints.organizationStatus(organizationId),
           data: {'status': status},
         );
       },
-      demoFallback: () {
+      previewAdapter: () {
         final idx = _demo.adminOrganizations.indexWhere(
           (o) => o.id == organizationId,
         );
@@ -927,14 +990,15 @@ class AccessBridgeRepository {
     String userId,
     bool isVerified,
   ) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'PATCH ${FeatureApiEndpoints.userVerification(userId)}',
       remoteCall: () async {
-        await _dio.patch<void>(
-          ApiEndpoints.userVerification(userId),
+        await dio.patch<void>(
+          FeatureApiEndpoints.userVerification(userId),
           data: {'is_verified': isVerified},
         );
       },
-      demoFallback: () {
+      previewAdapter: () {
         final idx = _demo.adminUsers.indexWhere((u) => u.id == userId);
         if (idx != -1) {
           _demo.adminUsers[idx] = _demo.adminUsers[idx].copyWith(
@@ -946,13 +1010,16 @@ class AccessBridgeRepository {
   }
 
   // ---------------------------------------------------------------------------
-  // 9. OPPORTUNITIES (NEVER CLAIMS SUBMITTED WITHOUT CONFIRMATION)
+  // 9. OPPORTUNITIES (NEVER CLAIMS SUBMITTED WITHOUT BACKEND CONFIRMATION)
   // ---------------------------------------------------------------------------
 
   Future<ApiResult<List<OpportunityItem>>> fetchOpportunities() {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.opportunities}',
       remoteCall: () async {
-        final response = await _dio.get<dynamic>(ApiEndpoints.opportunities);
+        final response = await dio.get<dynamic>(
+          FeatureApiEndpoints.opportunities,
+        );
         return _extractList(response.data)
             .map(
               (j) => OpportunityItem(
@@ -975,22 +1042,20 @@ class AccessBridgeRepository {
             )
             .toList(growable: false);
       },
-      demoFallback: () => List<OpportunityItem>.unmodifiable(_demo.opportunities),
+      previewAdapter: () =>
+          List<OpportunityItem>.unmodifiable(_demo.opportunities),
     );
   }
 
-  /// Logs that the user opened an external opportunity URL.
-  ///
-  /// IMPORTANT: Never transitions status to `confirmedSubmitted`!
-  /// Marks status at most as `externalLinkOpened` (unconfirmed) until the
-  /// backend confirms an actual partner submission.
   Future<ApiResult<OpportunityItem?>> recordOpportunityLinkOpened(
     String opportunityId,
   ) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel:
+          'POST ${FeatureApiEndpoints.opportunityIntent(opportunityId)}',
       remoteCall: () async {
-        final response = await _dio.post<Map<String, dynamic>>(
-          ApiEndpoints.opportunityIntent(opportunityId),
+        final response = await dio.post<Map<String, dynamic>>(
+          FeatureApiEndpoints.opportunityIntent(opportunityId),
           data: {'event': 'external_link_opened'},
         );
         final j = response.data;
@@ -1012,12 +1077,12 @@ class AccessBridgeRepository {
           ),
         );
       },
-      demoFallback: () {
+      previewAdapter: () {
         final idx = _demo.opportunities.indexWhere((o) => o.id == opportunityId);
         if (idx == -1) return null;
         final current = _demo.opportunities[idx];
-        // Never overwrite an already backend-confirmed status, and never claim submitted.
-        if (current.applicationStatus == OpportunityApplicationStatus.notStarted) {
+        if (current.applicationStatus ==
+            OpportunityApplicationStatus.notStarted) {
           _demo.opportunities[idx] = current.copyWith(
             applicationStatus: OpportunityApplicationStatus.externalLinkOpened,
             lastStatusSyncedAt: DateTime.now(),
@@ -1033,9 +1098,12 @@ class AccessBridgeRepository {
   // ---------------------------------------------------------------------------
 
   Future<ApiResult<List<AppNotificationItem>>> fetchNotifications() {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.notifications}',
       remoteCall: () async {
-        final response = await _dio.get<dynamic>(ApiEndpoints.notifications);
+        final response = await dio.get<dynamic>(
+          FeatureApiEndpoints.notifications,
+        );
         return _extractList(response.data)
             .map(
               (j) => AppNotificationItem(
@@ -1054,18 +1122,18 @@ class AccessBridgeRepository {
             )
             .toList(growable: false);
       },
-      demoFallback: () => List<AppNotificationItem>.unmodifiable(
-        _demo.notifications,
-      ),
+      previewAdapter: () =>
+          List<AppNotificationItem>.unmodifiable(_demo.notifications),
     );
   }
 
   Future<ApiResult<void>> markNotificationRead(String id) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'PATCH ${FeatureApiEndpoints.markNotificationRead(id)}',
       remoteCall: () async {
-        await _dio.patch<void>(ApiEndpoints.markNotificationRead(id));
+        await dio.patch<void>(FeatureApiEndpoints.markNotificationRead(id));
       },
-      demoFallback: () {
+      previewAdapter: () {
         final idx = _demo.notifications.indexWhere((n) => n.id == id);
         if (idx != -1) {
           _demo.notifications[idx] = _demo.notifications[idx].copyWith(
@@ -1077,33 +1145,37 @@ class AccessBridgeRepository {
   }
 
   Future<ApiResult<void>> markAllNotificationsRead() {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.markAllNotificationsRead}',
       remoteCall: () async {
-        await _dio.post<void>(ApiEndpoints.markAllNotificationsRead);
+        await dio.post<void>(FeatureApiEndpoints.markAllNotificationsRead);
       },
-      demoFallback: () {
+      previewAdapter: () {
         for (var i = 0; i < _demo.notifications.length; i++) {
-          _demo.notifications[i] = _demo.notifications[i].copyWith(isRead: true);
+          _demo.notifications[i] = _demo.notifications[i].copyWith(
+            isRead: true,
+          );
         }
       },
     );
   }
 
   // ---------------------------------------------------------------------------
-  // 11. AID HISTORY (USED BY DASHBOARD + PDF EXPORT)
+  // 11. AID HISTORY
   // ---------------------------------------------------------------------------
 
   Future<ApiResult<List<AidDistributionRecord>>> fetchAidHistory() {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.beneficiaryAidHistory}',
       remoteCall: () async {
-        final response = await _dio.get<dynamic>(
-          ApiEndpoints.beneficiaryAidHistory,
+        final response = await dio.get<dynamic>(
+          FeatureApiEndpoints.beneficiaryAidHistory,
         );
-        return _extractList(response.data)
-            .map(AidDistributionRecord.fromJson)
-            .toList(growable: false);
+        return _extractList(
+          response.data,
+        ).map(AidDistributionRecord.fromJson).toList(growable: false);
       },
-      demoFallback: () =>
+      previewAdapter: () =>
           List<AidDistributionRecord>.unmodifiable(_demo.aidHistory),
     );
   }
@@ -1115,10 +1187,11 @@ class AccessBridgeRepository {
   Future<ApiResult<BeneficiaryQrToken>> fetchBeneficiaryQrToken({
     bool forceRefresh = false,
   }) {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.beneficiaryQrToken}',
       remoteCall: () async {
-        final response = await _dio.get<Map<String, dynamic>>(
-          ApiEndpoints.beneficiaryQrToken,
+        final response = await dio.get<Map<String, dynamic>>(
+          FeatureApiEndpoints.beneficiaryQrToken,
           queryParameters: {'refresh': forceRefresh},
         );
         final j = response.data ?? const {};
@@ -1135,7 +1208,7 @@ class AccessBridgeRepository {
               DateTime.now().add(const Duration(minutes: 15)),
         );
       },
-      demoFallback: () {
+      previewAdapter: () {
         if (forceRefresh || _demo.activeQrToken.isExpired) {
           final now = DateTime.now();
           _demo.activeQrToken = BeneficiaryQrToken(
@@ -1155,10 +1228,11 @@ class AccessBridgeRepository {
 
   Future<ApiResult<QrVerificationResult>> verifyQrToken(String rawToken) {
     final trimmed = rawToken.trim();
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'POST ${FeatureApiEndpoints.verifyQrToken}',
       remoteCall: () async {
-        final response = await _dio.post<Map<String, dynamic>>(
-          ApiEndpoints.verifyQrToken,
+        final response = await dio.post<Map<String, dynamic>>(
+          FeatureApiEndpoints.verifyQrToken,
           data: {'token': trimmed},
         );
         final j = response.data ?? const {};
@@ -1177,7 +1251,7 @@ class AccessBridgeRepository {
               : null,
         );
       },
-      demoFallback: () {
+      previewAdapter: () {
         if (trimmed.isEmpty || !trimmed.startsWith('ABQR:V1:')) {
           return const QrVerificationResult(
             status: QrVerificationStatus.invalid,
@@ -1224,9 +1298,12 @@ class AccessBridgeRepository {
   // ---------------------------------------------------------------------------
 
   Future<ApiResult<List<AuthorizedMapLocation>>> fetchAuthorizedMapLocations() {
-    return _withBackendOrDemo(
+    return _withBackendOrPreviewAdapter(
+      endpointLabel: 'GET ${FeatureApiEndpoints.mapLocations}',
       remoteCall: () async {
-        final response = await _dio.get<dynamic>(ApiEndpoints.mapLocations);
+        final response = await dio.get<dynamic>(
+          FeatureApiEndpoints.mapLocations,
+        );
         return _extractList(response.data)
             .where((j) => (j['is_authorized_facility'] ?? true) == true)
             .map(
@@ -1249,7 +1326,7 @@ class AccessBridgeRepository {
             )
             .toList(growable: false);
       },
-      demoFallback: () => List<AuthorizedMapLocation>.unmodifiable(
+      previewAdapter: () => List<AuthorizedMapLocation>.unmodifiable(
         _demo.mapLocations.where((l) => l.isAuthorizedFacility),
       ),
     );
@@ -1273,10 +1350,12 @@ final demoFallbackStoreProvider = Provider<DemoFallbackStore>((ref) {
   return DemoFallbackStore();
 });
 
+/// Feature repository consuming Core's shared [dioClientProvider] & [appConfigProvider].
 final accessBridgeRepositoryProvider = Provider<AccessBridgeRepository>((ref) {
   return AccessBridgeRepository(
-    dio: ref.watch(dioProvider),
+    dio: ref.watch(dioClientProvider).dio,
     config: ref.watch(appConfigProvider),
+    allowPreviewFallback: ref.watch(allowIntegrationAdapterFallbackProvider),
     demoStore: ref.watch(demoFallbackStoreProvider),
   );
 });

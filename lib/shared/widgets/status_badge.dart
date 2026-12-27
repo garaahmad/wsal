@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/localization/app_localizations.dart';
+import '../../features/shared/localization/feature_strings.dart';
 import '../models/feature_models.dart';
 
 /// High-contrast accessible badge for request statuses, urgencies, and categories.

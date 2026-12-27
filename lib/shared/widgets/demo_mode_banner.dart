@@ -1,13 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/localization/app_localizations.dart';
+import '../../features/shared/localization/feature_strings.dart';
 
 /// Clearly visible banner displayed whenever data is served from the
-/// non-production Demo Fallback because live backend API endpoints are unreachable.
+/// non-production Integration Preview Adapter because a backend endpoint is
+/// not yet reachable. Strictly disabled in production.
 class DemoModeBanner extends StatelessWidget {
-  const DemoModeBanner({super.key, this.visible = true});
+  const DemoModeBanner({
+    super.key,
+    this.visible = true,
+    this.endpointNotice,
+  });
 
   final bool visible;
+  final String? endpointNotice;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +59,15 @@ class DemoModeBanner extends StatelessWidget {
                       color: const Color(0xFF78350F),
                     ),
                   ),
+                  if (endpointNotice != null && endpointNotice!.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      endpointNotice!,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: const Color(0xFF92400E),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

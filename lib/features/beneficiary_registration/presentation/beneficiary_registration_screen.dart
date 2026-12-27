@@ -3,12 +3,12 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/errors/error_mapper.dart';
-import '../../../core/localization/app_localizations.dart';
 import '../../../shared/data/access_bridge_repository.dart';
 import '../../../shared/models/feature_models.dart';
 import '../../../shared/widgets/demo_mode_banner.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../shared/feature_providers.dart';
+import '../../shared/localization/feature_strings.dart';
 
 /// Feature 2: Beneficiary Registration
 ///
@@ -59,153 +59,12 @@ class _BeneficiaryRegistrationScreenState
   }
 
   Future<void> _showAddMemberDialog() async {
-    final s = context.s;
-    final nameCtrl = TextEditingController();
-    final relationCtrl = TextEditingController();
-    final ageCtrl = TextEditingController();
-    final notesCtrl = TextEditingController();
-    String gender = 'Female';
-    bool hasAccessibilityNeed = false;
-    final dialogFormKey = GlobalKey<FormState>();
-
     final added = await showDialog<HouseholdMember>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(s.tr('Add Household Member', 'إضافة فرد من الأسرة')),
-          content: SingleChildScrollView(
-            child: Form(
-              key: dialogFormKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: nameCtrl,
-                    decoration: InputDecoration(
-                      labelText: s.tr('Full Name', 'الاسم الكامل'),
-                    ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 2) ? s.requiredField : null,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: relationCtrl,
-                    decoration: InputDecoration(
-                      labelText: s.tr(
-                        'Relationship (e.g., Spouse, Child, Parent)',
-                        'صلة القرابة (زوج/ة، ابن/ابنة، والد/ة)',
-                      ),
-                    ),
-                    validator: (v) =>
-                        (v == null || v.trim().isEmpty) ? s.requiredField : null,
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: ageCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(
-                            labelText: s.tr('Age', 'العمر'),
-                          ),
-                          validator: (v) {
-                            final parsed = int.tryParse(v?.trim() ?? '');
-                            if (parsed == null || parsed < 0 || parsed > 120) {
-                              return s.tr('Valid age', 'عمر صحيح');
-                            }
-                            return null;
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: gender,
-                          decoration: InputDecoration(
-                            labelText: s.tr('Gender', 'الجنس'),
-                          ),
-                          items: [
-                            DropdownMenuItem(
-                              value: 'Female',
-                              child: Text(s.tr('Female', 'أنثى')),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Male',
-                              child: Text(s.tr('Male', 'ذكر')),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Other',
-                              child: Text(s.tr('Prefer not to say', 'يفضل عدم الذكر')),
-                            ),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) setDialogState(() => gender = v);
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: hasAccessibilityNeed,
-                    onChanged: (v) => setDialogState(
-                      () => hasAccessibilityNeed = v ?? false,
-                    ),
-                    title: Text(
-                      s.tr(
-                        'Has disability / accessibility or medical support need',
-                        'لديه إعاقة أو احتياج إتاحة أو دعم طبي',
-                      ),
-                      style: Theme.of(ctx).textTheme.bodySmall,
-                    ),
-                  ),
-                  TextFormField(
-                    controller: notesCtrl,
-                    decoration: InputDecoration(
-                      labelText: s.tr('Notes (optional)', 'ملاحظات (اختياري)'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (dialogFormKey.currentState?.validate() != true) return;
-                Navigator.of(ctx).pop(
-                  HouseholdMember(
-                    id: 'hm-${DateTime.now().microsecondsSinceEpoch}',
-                    fullName: nameCtrl.text.trim(),
-                    relationship: relationCtrl.text.trim(),
-                    age: int.parse(ageCtrl.text.trim()),
-                    gender: gender,
-                    hasDisabilityOrAccessibilityNeed: hasAccessibilityNeed,
-                    notes: notesCtrl.text.trim().isEmpty
-                        ? null
-                        : notesCtrl.text.trim(),
-                  ),
-                );
-              },
-              child: Text(s.tr('Add Member', 'إضافة')),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => const _AddHouseholdMemberDialog(),
     );
 
-    nameCtrl.dispose();
-    relationCtrl.dispose();
-    ageCtrl.dispose();
-    notesCtrl.dispose();
-
-    if (added != null) {
+    if (added != null && mounted) {
       setState(() => _members.add(added));
     }
   }
@@ -818,6 +677,169 @@ class _SectionCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AddHouseholdMemberDialog extends StatefulWidget {
+  const _AddHouseholdMemberDialog();
+
+  @override
+  State<_AddHouseholdMemberDialog> createState() =>
+      _AddHouseholdMemberDialogState();
+}
+
+class _AddHouseholdMemberDialogState extends State<_AddHouseholdMemberDialog> {
+  final _dialogFormKey = GlobalKey<FormState>();
+  final _nameCtrl = TextEditingController();
+  final _relationCtrl = TextEditingController();
+  final _ageCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
+  String _gender = 'Female';
+  bool _hasAccessibilityNeed = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _relationCtrl.dispose();
+    _ageCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.s;
+    return AlertDialog(
+      title: Text(s.tr('Add Household Member', 'إضافة فرد من الأسرة')),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _dialogFormKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                key: const Key('member_name_field'),
+                controller: _nameCtrl,
+                decoration: InputDecoration(
+                  labelText: s.tr('Full Name', 'الاسم الكامل'),
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().length < 2) ? s.requiredField : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                key: const Key('member_relation_field'),
+                controller: _relationCtrl,
+                decoration: InputDecoration(
+                  labelText: s.tr(
+                    'Relationship (e.g., Spouse, Child, Parent)',
+                    'صلة القرابة (زوج/ة، ابن/ابنة، والد/ة)',
+                  ),
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().isEmpty) ? s.requiredField : null,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      key: const Key('member_age_field'),
+                      controller: _ageCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: s.tr('Age', 'العمر'),
+                      ),
+                      validator: (v) {
+                        final parsed = int.tryParse(v?.trim() ?? '');
+                        if (parsed == null || parsed < 0 || parsed > 120) {
+                          return s.tr('Valid age', 'عمر صحيح');
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _gender,
+                      decoration: InputDecoration(
+                        labelText: s.tr('Gender', 'الجنس'),
+                      ),
+                      items: [
+                        DropdownMenuItem(
+                          value: 'Female',
+                          child: Text(s.tr('Female', 'أنثى')),
+                        ),
+                        DropdownMenuItem(
+                          value: 'Male',
+                          child: Text(s.tr('Male', 'ذكر')),
+                        ),
+                        DropdownMenuItem(
+                          value: 'Other',
+                          child: Text(
+                            s.tr('Prefer not to say', 'يفضل عدم الذكر'),
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _gender = v);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _hasAccessibilityNeed,
+                onChanged: (v) =>
+                    setState(() => _hasAccessibilityNeed = v ?? false),
+                title: Text(
+                  s.tr(
+                    'Has disability / accessibility or medical support need',
+                    'لديه إعاقة أو احتياج إتاحة أو دعم طبي',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              TextFormField(
+                controller: _notesCtrl,
+                decoration: InputDecoration(
+                  labelText: s.tr('Notes (optional)', 'ملاحظات (اختياري)'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        FilledButton(
+          key: const Key('member_confirm_add_btn'),
+          onPressed: () {
+            if (_dialogFormKey.currentState?.validate() != true) return;
+            Navigator.of(context).pop(
+              HouseholdMember(
+                id: 'hm-${DateTime.now().microsecondsSinceEpoch}',
+                fullName: _nameCtrl.text.trim(),
+                relationship: _relationCtrl.text.trim(),
+                age: int.parse(_ageCtrl.text.trim()),
+                gender: _gender,
+                hasDisabilityOrAccessibilityNeed: _hasAccessibilityNeed,
+                notes: _notesCtrl.text.trim().isEmpty
+                    ? null
+                    : _notesCtrl.text.trim(),
+              ),
+            );
+          },
+          child: Text(s.tr('Add Member', 'إضافة')),
+        ),
+      ],
     );
   }
 }

@@ -3,14 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/auth/auth_state.dart';
 import '../../../core/errors/error_mapper.dart';
-import '../../../core/localization/app_localizations.dart';
 import '../../../shared/data/access_bridge_repository.dart';
 import '../../../shared/models/feature_models.dart';
+import '../../../shared/models/user_role.dart';
 import '../../../shared/widgets/demo_mode_banner.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_badge.dart';
+import '../../auth/presentation/providers/auth_controller.dart';
+import '../../shared/extensions/user_role_permissions.dart';
+import '../../shared/localization/feature_strings.dart';
 
 /// Feature 5: Confidential Complaints
 ///
@@ -124,7 +126,7 @@ class _ConfidentialComplaintsScreenState
   }
 
   Future<void> _loadAuthorizedQueue() async {
-    final role = ref.read(currentRoleProvider);
+    final role = ref.read(authControllerProvider).role ?? UserRole.beneficiary;
     if (!role.canReviewConfidentialComplaints) return;
     setState(() {
       _queueLoading = true;
@@ -151,7 +153,7 @@ class _ConfidentialComplaintsScreenState
   Widget build(BuildContext context) {
     final s = context.s;
     final theme = Theme.of(context);
-    final role = ref.watch(currentRoleProvider);
+    final role = ref.watch(authControllerProvider).role ?? UserRole.beneficiary;
     final canReviewQueue = role.canReviewConfidentialComplaints;
 
     // Reset cached queue if role switches away from authorized oversight.

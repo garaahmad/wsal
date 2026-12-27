@@ -4,11 +4,11 @@ import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../../core/localization/app_localizations.dart';
 import '../../../shared/models/feature_models.dart';
 import '../../../shared/widgets/demo_mode_banner.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../shared/feature_providers.dart';
+import '../../shared/localization/feature_strings.dart';
 
 /// Feature 13: Privacy-Safe Service Map
 ///
@@ -62,12 +62,13 @@ class _ServiceMapScreenState extends ConsumerState<ServiceMapScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             Row(
               children: [
                 CircleAvatar(
@@ -166,6 +167,7 @@ class _ServiceMapScreenState extends ConsumerState<ServiceMapScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

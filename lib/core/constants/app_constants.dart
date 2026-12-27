@@ -1,4 +1,4 @@
-/// Application-wide constants for AccessBridge (aligned with Core Agent).
+/// Application-wide constants for AccessBridge.
 abstract final class AppConstants {
   static const String appName = 'AccessBridge';
   static const String appVersion = '1.0.0';

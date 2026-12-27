@@ -1,4 +1,9 @@
-/// Roles supported by AccessBridge (aligned with Core Agent contract).
+/// Roles supported by AccessBridge.
+///
+/// SECURITY NOTE:
+/// Client-side role checks exist strictly to tailor UX and navigation.
+/// All authorization decisions and sensitive actions MUST be enforced by the
+/// backend API using the authenticated bearer token.
 enum UserRole {
   superAdmin(
     wireValue: 'super_admin',
@@ -32,26 +37,24 @@ enum UserRole {
     required this.isSelfRegistrable,
   });
 
+  /// Canonical backend wire identifier (e.g. `shelter_manager`).
   final String wireValue;
+
+  /// URL path segment for this role's dashboard route.
   final String routeSegment;
+
+  /// Whether a user can request this role during self-registration.
+  /// Final role assignment is always verified and enforced by the backend.
   final bool isSelfRegistrable;
 
+  /// Primary dashboard path for this role.
   String get dashboardPath => '/dashboard/$routeSegment';
 
-  /// Only superAdmin (authorized confidential ombuds/admin oversight) may view
-  /// the anonymized confidential complaint review queue.
-  bool get canReviewConfidentialComplaints => this == UserRole.superAdmin;
-
-  /// Roles authorized to scan & verify beneficiary QR codes.
-  bool get canScanBeneficiaryQr =>
-      this == UserRole.organizationManager ||
-      this == UserRole.shelterManager ||
-      this == UserRole.fieldWorker ||
-      this == UserRole.superAdmin;
-
+  /// Roles available for self-registration requests (excludes `superAdmin`).
   static List<UserRole> get selfRegistrableRoles =>
       values.where((role) => role.isSelfRegistrable).toList(growable: false);
 
+  /// Parses backend wire strings safely without silently escalating privileges.
   static UserRole? tryParse(String? raw) {
     if (raw == null) return null;
     final normalized = raw
@@ -68,13 +71,15 @@ enum UserRole {
       'shelter_manager' || 'sheltermanager' => UserRole.shelterManager,
       'organization_manager' ||
       'organizationmanager' ||
-      'org_manager' => UserRole.organizationManager,
+      'org_manager' =>
+        UserRole.organizationManager,
       'field_worker' || 'fieldworker' => UserRole.fieldWorker,
       'beneficiary' => UserRole.beneficiary,
       _ => null,
     };
   }
 
+  /// Parses [raw] or throws [FormatException] when the role is unrecognized.
   static UserRole fromWireValue(String? raw) {
     final parsed = tryParse(raw);
     if (parsed == null) {
@@ -83,6 +88,7 @@ enum UserRole {
     return parsed;
   }
 
+  /// Resolves the role associated with a `/dashboard/<segment>` route path.
   static UserRole? fromDashboardPath(String path) {
     final normalizedPath = path.split('?').first;
     for (final role in values) {

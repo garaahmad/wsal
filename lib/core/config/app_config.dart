@@ -13,7 +13,16 @@ enum AppEnvironment {
   }
 }
 
-/// Centralized, environment-driven application configuration aligned with Core Agent.
+/// Centralized, environment-driven application configuration.
+///
+/// Configure via Dart compile-time defines:
+/// ```bash
+/// flutter run \
+///   --dart-define=APP_ENV=staging \
+///   --dart-define=API_BASE_URL=https://api.staging.example.org/api/v1
+/// ```
+///
+/// Production URLs are never hardcoded in source control.
 class AppConfig {
   const AppConfig({
     required this.environment,
@@ -23,9 +32,10 @@ class AppConfig {
     this.sendTimeout = const Duration(seconds: 20),
     this.supportsTokenRefresh = true,
     this.enableNetworkLogging = false,
-    this.allowDemoFallback = true,
   });
 
+  /// Standard Android emulator loopback URL used ONLY for local development
+  /// when `API_BASE_URL` is omitted.
   static const String localDevFallbackBaseUrl = 'http://10.0.2.2:8000/api/v1';
 
   factory AppConfig.fromEnvironment() {
@@ -40,22 +50,21 @@ class AppConfig {
     );
     const timeoutSeconds = int.fromEnvironment(
       'API_TIMEOUT_SECONDS',
-      defaultValue: 15,
-    );
-    const demoFallback = bool.fromEnvironment(
-      'ALLOW_DEMO_FALLBACK',
-      defaultValue: true,
+      defaultValue: 20,
     );
 
     final environment = AppEnvironment.parse(rawEnv);
     final sanitizedBaseUrl = _normalizeBaseUrl(rawBaseUrl);
+
     final effectiveBaseUrl = sanitizedBaseUrl.isNotEmpty
         ? sanitizedBaseUrl
         : (environment == AppEnvironment.development
-              ? localDevFallbackBaseUrl
-              : '');
+            ? localDevFallbackBaseUrl
+            : '');
 
-    final timeout = Duration(seconds: timeoutSeconds > 0 ? timeoutSeconds : 15);
+    final timeout = Duration(
+      seconds: timeoutSeconds > 0 ? timeoutSeconds : 20,
+    );
 
     return AppConfig(
       environment: environment,
@@ -65,7 +74,6 @@ class AppConfig {
       sendTimeout: timeout,
       supportsTokenRefresh: supportsRefresh,
       enableNetworkLogging: environment != AppEnvironment.production,
-      allowDemoFallback: environment != AppEnvironment.production && demoFallback,
     );
   }
 
@@ -76,7 +84,6 @@ class AppConfig {
   final Duration sendTimeout;
   final bool supportsTokenRefresh;
   final bool enableNetworkLogging;
-  final bool allowDemoFallback;
 
   bool get isConfigured {
     final uri = Uri.tryParse(apiBaseUrl);
@@ -88,6 +95,21 @@ class AppConfig {
   }
 
   bool get isProduction => environment == AppEnvironment.production;
+
+  /// Validates that required configuration is present before making network calls.
+  void validate() {
+    if (!isConfigured) {
+      throw StateError(
+        'API_BASE_URL is not configured for ${environment.name}. '
+        'Pass --dart-define=API_BASE_URL=<your-api-base-url>.',
+      );
+    }
+    if (isProduction && !apiBaseUrl.startsWith('https://')) {
+      throw StateError(
+        'Production API_BASE_URL must use HTTPS.',
+      );
+    }
+  }
 
   static String _normalizeBaseUrl(String raw) {
     var trimmed = raw.trim();

@@ -6,22 +6,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:wsal/core/config/app_config.dart';
-import 'package:wsal/core/constants/api_endpoints.dart';
 import 'package:wsal/core/errors/app_exception.dart';
-import 'package:wsal/core/network/dio_provider.dart';
+import 'package:wsal/core/localization/app_localizations.dart';
+import 'package:wsal/core/network/auth_interceptor.dart';
+import 'package:wsal/core/network/dio_client.dart';
+import 'package:wsal/core/security/secure_storage_service.dart';
+import 'package:wsal/core/security/token_manager.dart';
 import 'package:wsal/features/map/presentation/service_map_screen.dart';
 import 'package:wsal/features/pdf_export/presentation/pdf_export_screen.dart';
 import 'package:wsal/features/pdf_export/services/pdf_report_service.dart';
 import 'package:wsal/features/qr/presentation/beneficiary_qr_screen.dart';
 import 'package:wsal/features/qr/presentation/qr_scanner_screen.dart';
+import 'package:wsal/features/shared/api/feature_api_endpoints.dart';
 import 'package:wsal/shared/data/access_bridge_repository.dart';
 import 'package:wsal/shared/data/demo_fallback_data.dart';
 import 'package:wsal/shared/models/feature_models.dart';
+import 'package:wsal/shared/providers/app_providers.dart';
+import 'package:wsal/shared/services/session_event_bus.dart';
 
 class _MockDio extends Mock implements Dio {}
 
-Dio _offlineDio() {
+DioClient _offlineDioClient() {
   final dio = _MockDio();
+  when(() => dio.options).thenReturn(BaseOptions());
+  when(() => dio.interceptors).thenReturn(Interceptors());
   final err = DioException(
     requestOptions: RequestOptions(path: '/'),
     type: DioExceptionType.connectionError,
@@ -47,13 +55,21 @@ Dio _offlineDio() {
       options: any(named: 'options'),
     ),
   ).thenThrow(err);
-  return dio;
+  return DioClient(
+    config: const AppConfig(
+      environment: AppEnvironment.development,
+      apiBaseUrl: 'http://localhost:8000/api/v1',
+    ),
+    tokenManager: TokenManager(InMemorySecureStorageService()),
+    sessionEventBus: SessionEventBus(),
+    dio: dio,
+  );
 }
 
 void main() {
   group('PDF Export (Arabic RTL & English LTR)', () {
     test(
-      'Generates valid PDF bytes for Beneficiary, Aid History, and Request Summary in both AR and EN',
+      'Generates valid %PDF- bytes for Beneficiary, Aid History, and Request Summary in AR and EN',
       () async {
         TestWidgetsFlutterBinding.ensureInitialized();
         final demo = DemoFallbackStore();
@@ -91,13 +107,16 @@ void main() {
               const AppConfig(
                 environment: AppEnvironment.development,
                 apiBaseUrl: 'http://localhost:8000/api/v1',
-                allowDemoFallback: true,
               ),
             ),
-            dioProvider.overrideWithValue(_offlineDio()),
+            dioClientProvider.overrideWithValue(_offlineDioClient()),
           ],
           child: const MaterialApp(
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
             home: PdfExportScreen(),
           ),
         ),
@@ -123,13 +142,16 @@ void main() {
               const AppConfig(
                 environment: AppEnvironment.development,
                 apiBaseUrl: 'http://localhost:8000/api/v1',
-                allowDemoFallback: true,
               ),
             ),
-            dioProvider.overrideWithValue(_offlineDio()),
+            dioClientProvider.overrideWithValue(_offlineDioClient()),
           ],
           child: const MaterialApp(
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
             home: BeneficiaryQrScreen(),
           ),
         ),
@@ -150,20 +172,22 @@ void main() {
                 const AppConfig(
                   environment: AppEnvironment.development,
                   apiBaseUrl: 'http://localhost:8000/api/v1',
-                  allowDemoFallback: true,
                 ),
               ),
-              dioProvider.overrideWithValue(_offlineDio()),
+              dioClientProvider.overrideWithValue(_offlineDioClient()),
             ],
             child: const MaterialApp(
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
               home: QrScannerScreen(enableCameraPreview: false),
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        // Valid token
         await tester.enterText(
           find.byKey(const Key('qr_manual_input')),
           'ABQR:V1:AB-2026-04829:VALID:1234',
@@ -172,7 +196,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('qr_result_valid')), findsOneWidget);
 
-        // Expired token
         await tester.enterText(
           find.byKey(const Key('qr_manual_input')),
           'ABQR:V1:AB-2026-04829:EXPIRED:1234',
@@ -181,7 +204,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('qr_result_expired')), findsOneWidget);
 
-        // Invalid token
         await tester.enterText(
           find.byKey(const Key('qr_manual_input')),
           'CORRUPTED-QR-PAYLOAD',
@@ -193,9 +215,9 @@ void main() {
     );
   });
 
-  group('Privacy-Safe Service Map', () {
+  group('Privacy-Safe Service Map (Zero Overflow + Privacy Invariant)', () {
     testWidgets(
-      'ServiceMapScreen displays privacy notice, category filters, and authorized facility details',
+      'ServiceMapScreen displays privacy notice, category filters, and scrollable authorized facility detail sheet without overflow',
       (WidgetTester tester) async {
         await tester.pumpWidget(
           ProviderScope(
@@ -204,13 +226,16 @@ void main() {
                 const AppConfig(
                   environment: AppEnvironment.development,
                   apiBaseUrl: 'http://localhost:8000/api/v1',
-                  allowDemoFallback: true,
                 ),
               ),
-              dioProvider.overrideWithValue(_offlineDio()),
+              dioClientProvider.overrideWithValue(_offlineDioClient()),
             ],
             child: const MaterialApp(
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
               home: ServiceMapScreen(enableTileLayer: false),
             ),
           ),
@@ -222,7 +247,6 @@ void main() {
           findsOneWidget,
         );
 
-        // Switch to accessible list view and tap an authorized shelter to open details
         await tester.tap(find.byKey(const Key('map_toggle_view_btn')));
         await tester.pumpAndSettle();
         expect(
@@ -237,14 +261,18 @@ void main() {
     );
   });
 
-  group('Live Dio API integration & production guard', () {
+  group('Live Dio API integration & strict production guard', () {
     test(
-      'Uses live Dio response when backend is available (isDemoFallback == false) and strips non-authorized map entries',
+      'Uses live Dio response when backend responds (isDemoFallback == false) and strips non-authorized map entries',
       () async {
         final dio = _MockDio();
-        when(() => dio.get<dynamic>(ApiEndpoints.mapLocations)).thenAnswer(
+        when(
+          () => dio.get<dynamic>(FeatureApiEndpoints.mapLocations),
+        ).thenAnswer(
           (_) async => Response<dynamic>(
-            requestOptions: RequestOptions(path: ApiEndpoints.mapLocations),
+            requestOptions: RequestOptions(
+              path: FeatureApiEndpoints.mapLocations,
+            ),
             statusCode: 200,
             data: [
               {
@@ -275,7 +303,6 @@ void main() {
           config: const AppConfig(
             environment: AppEnvironment.production,
             apiBaseUrl: 'https://api.accessbridge.org/api/v1',
-            allowDemoFallback: false,
           ),
         );
 
@@ -287,33 +314,30 @@ void main() {
     );
 
     test(
-      'Production config never silently falls back to demo data on network error',
+      'Production config never silently falls back to preview adapter on network error',
       () async {
+        final client = _offlineDioClient();
         final repo = AccessBridgeRepository(
-          dio: _offlineDio(),
+          dio: client.dio,
           config: const AppConfig(
             environment: AppEnvironment.production,
             apiBaseUrl: 'https://api.accessbridge.org/api/v1',
-            allowDemoFallback: false,
           ),
         );
 
-        expect(
-          () => repo.fetchNeeds(),
-          throwsA(isA<NetworkException>()),
-        );
+        expect(() => repo.fetchNeeds(), throwsA(isA<NetworkException>()));
       },
     );
 
     test(
-      'Anonymous complaint endpoint passes skipAuth: true to prevent identity leakage',
+      'Anonymous complaint endpoint passes Core AuthInterceptor.skipAuthKey: true',
       () async {
         final dio = _MockDio();
         Options? capturedOptions;
 
         when(
           () => dio.post<Map<String, dynamic>>(
-            ApiEndpoints.anonymousComplaints,
+            FeatureApiEndpoints.anonymousComplaints,
             data: any(named: 'data'),
             options: any(named: 'options'),
           ),
@@ -321,7 +345,7 @@ void main() {
           capturedOptions = invocation.namedArguments[#options] as Options?;
           return Response<Map<String, dynamic>>(
             requestOptions: RequestOptions(
-              path: ApiEndpoints.anonymousComplaints,
+              path: FeatureApiEndpoints.anonymousComplaints,
             ),
             statusCode: 201,
             data: {
@@ -338,7 +362,6 @@ void main() {
           config: const AppConfig(
             environment: AppEnvironment.production,
             apiBaseUrl: 'https://api.accessbridge.org/api/v1',
-            allowDemoFallback: false,
           ),
         );
 
@@ -349,7 +372,7 @@ void main() {
 
         expect(res.isDemoFallback, isFalse);
         expect(res.data.trackingReference, 'CMP-9001-ZZ');
-        expect(capturedOptions?.extra?['skipAuth'], isTrue);
+        expect(capturedOptions?.extra?[AuthInterceptor.skipAuthKey], isTrue);
       },
     );
   });

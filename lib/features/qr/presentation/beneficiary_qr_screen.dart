@@ -5,11 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-import '../../../core/localization/app_localizations.dart';
 import '../../../shared/data/access_bridge_repository.dart';
 import '../../../shared/widgets/demo_mode_banner.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../shared/feature_providers.dart';
+import '../../shared/localization/feature_strings.dart';
 
 /// Feature 12 (Part A): Display Beneficiary QR with signed short-lived token,
 /// reference number, live expiry countdown, and refresh action.

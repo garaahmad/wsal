@@ -4,10 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/errors/error_mapper.dart';
-import '../../../core/localization/app_localizations.dart';
 import '../../../shared/data/access_bridge_repository.dart';
 import '../../../shared/models/feature_models.dart';
 import '../../shared/feature_providers.dart';
+import '../../shared/localization/feature_strings.dart';
 
 /// Feature 3: Register a new need (category, urgency, description, supporting documents).
 class RegisterNeedScreen extends ConsumerStatefulWidget {

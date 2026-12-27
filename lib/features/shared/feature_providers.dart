@@ -5,7 +5,9 @@ import '../../shared/models/feature_models.dart';
 
 final beneficiaryDashboardProvider =
     FutureProvider<ApiResult<BeneficiaryDashboardData>>((ref) {
-      return ref.watch(accessBridgeRepositoryProvider).fetchBeneficiaryDashboard();
+      return ref
+          .watch(accessBridgeRepositoryProvider)
+          .fetchBeneficiaryDashboard();
     });
 
 final sheltersProvider = FutureProvider<ApiResult<List<ShelterInfo>>>((ref) {
@@ -16,10 +18,12 @@ final needsListProvider = FutureProvider<ApiResult<List<NeedItem>>>((ref) {
   return ref.watch(accessBridgeRepositoryProvider).fetchNeeds();
 });
 
-final needDetailProvider =
-    FutureProvider.family<ApiResult<NeedItem?>, String>((ref, id) {
-      return ref.watch(accessBridgeRepositoryProvider).fetchNeedById(id);
-    });
+final needDetailProvider = FutureProvider.family<ApiResult<NeedItem?>, String>((
+  ref,
+  id,
+) {
+  return ref.watch(accessBridgeRepositoryProvider).fetchNeedById(id);
+});
 
 final serviceRequestsProvider =
     FutureProvider<ApiResult<List<ServiceRequestItem>>>((ref) {
@@ -54,7 +58,9 @@ final shelterManagerDashboardProvider =
 
 final superAdminDashboardProvider =
     FutureProvider<ApiResult<SuperAdminDashboardData>>((ref) {
-      return ref.watch(accessBridgeRepositoryProvider).fetchSuperAdminDashboard();
+      return ref
+          .watch(accessBridgeRepositoryProvider)
+          .fetchSuperAdminDashboard();
     });
 
 final opportunitiesProvider = FutureProvider<ApiResult<List<OpportunityItem>>>(
@@ -63,22 +69,11 @@ final opportunitiesProvider = FutureProvider<ApiResult<List<OpportunityItem>>>(
   },
 );
 
-final notificationsProvider =
-    FutureProvider<ApiResult<List<AppNotificationItem>>>((ref) {
-      return ref.watch(accessBridgeRepositoryProvider).fetchNotifications();
-    });
-
-final unreadNotificationsCountProvider = Provider<int>((ref) {
-  final asyncItems = ref.watch(notificationsProvider);
-  return asyncItems.maybeWhen(
-    data: (res) => res.data.where((n) => !n.isRead).length,
-    orElse: () => 0,
-  );
-});
-
 final beneficiaryQrTokenProvider =
     FutureProvider<ApiResult<BeneficiaryQrToken>>((ref) {
-      return ref.watch(accessBridgeRepositoryProvider).fetchBeneficiaryQrToken();
+      return ref
+          .watch(accessBridgeRepositoryProvider)
+          .fetchBeneficiaryQrToken();
     });
 
 final mapLocationsProvider =

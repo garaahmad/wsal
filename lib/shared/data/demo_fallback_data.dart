@@ -391,8 +391,8 @@ class DemoFallbackStore {
       ),
     ];
 
-    orgServices = const [
-      OrganizationServiceItem(
+    orgServices = [
+      const OrganizationServiceItem(
         id: 'os-1',
         name: 'Mobile Primary Health Clinic',
         category: ServiceRequestCategory.healthcare,
@@ -401,7 +401,7 @@ class DemoFallbackStore {
         isAvailable: true,
         operatingArea: 'North & Central Shelters',
       ),
-      OrganizationServiceItem(
+      const OrganizationServiceItem(
         id: 'os-2',
         name: 'Chronic Medication Refill Desk',
         category: ServiceRequestCategory.healthcare,
@@ -410,7 +410,7 @@ class DemoFallbackStore {
         isAvailable: true,
         operatingArea: 'All 3 Shelters',
       ),
-      OrganizationServiceItem(
+      const OrganizationServiceItem(
         id: 'os-3',
         name: 'Assistive Device Fitting & Repair',
         category: ServiceRequestCategory.accessibilityServices,
@@ -419,7 +419,7 @@ class DemoFallbackStore {
         isAvailable: true,
         operatingArea: 'North & South Shelters',
       ),
-      OrganizationServiceItem(
+      const OrganizationServiceItem(
         id: 'os-4',
         name: 'Trauma-Informed Counseling Unit',
         category: ServiceRequestCategory.psychologicalSupport,
@@ -492,8 +492,8 @@ class DemoFallbackStore {
       ),
     ];
 
-    duplicateAlerts = const [
-      DuplicateAlert(
+    duplicateAlerts = [
+      const DuplicateAlert(
         id: 'dup-01',
         primaryRef: 'AB-2026-04910',
         candidateRef: 'AB-2026-05089',
@@ -501,7 +501,7 @@ class DemoFallbackStore {
         similarityScore: 92,
         reason: 'Matching phone number + 5 identical household member names',
       ),
-      DuplicateAlert(
+      const DuplicateAlert(
         id: 'dup-02',
         primaryRef: 'AB-2026-04771',
         candidateRef: 'AB-2026-05094',
@@ -542,29 +542,29 @@ class DemoFallbackStore {
       ),
     ];
 
-    adminOrganizations = const [
-      OrganizationSummary(
+    adminOrganizations = [
+      const OrganizationSummary(
         id: 'org-01',
         name: 'ReliefCare Medical & Aid',
         sector: 'Healthcare & WASH',
         status: 'approved',
         activeCases: 142,
       ),
-      OrganizationSummary(
+      const OrganizationSummary(
         id: 'org-02',
         name: 'BrightFuture Learning Hub',
         sector: 'Education',
         status: 'approved',
         activeCases: 88,
       ),
-      OrganizationSummary(
+      const OrganizationSummary(
         id: 'org-03',
         name: 'Civic Legal Aid Center',
         sector: 'Legal Assistance',
         status: 'pending',
         activeCases: 19,
       ),
-      OrganizationSummary(
+      const OrganizationSummary(
         id: 'org-04',
         name: 'Mobility & Inclusion Partners',
         sector: 'Accessibility Services',
@@ -573,8 +573,8 @@ class DemoFallbackStore {
       ),
     ];
 
-    adminUsers = const [
-      SystemUserSummary(
+    adminUsers = [
+      const SystemUserSummary(
         id: 'u-1',
         fullName: 'Dr. Rami Haddad',
         email: 'rami@reliefcare-demo.org',
@@ -582,7 +582,7 @@ class DemoFallbackStore {
         isVerified: true,
         affiliation: 'ReliefCare Medical & Aid',
       ),
-      SystemUserSummary(
+      const SystemUserSummary(
         id: 'u-2',
         fullName: 'Samira Khalil',
         email: 'samira.shelter@demo.accessbridge.org',
@@ -590,7 +590,7 @@ class DemoFallbackStore {
         isVerified: true,
         affiliation: 'Al-Amal Community Shelter (North)',
       ),
-      SystemUserSummary(
+      const SystemUserSummary(
         id: 'u-3',
         fullName: 'Karim Salameh',
         email: 'karim@civiclegal-demo.org',
@@ -598,7 +598,7 @@ class DemoFallbackStore {
         isVerified: false,
         affiliation: 'Civic Legal Aid Center',
       ),
-      SystemUserSummary(
+      const SystemUserSummary(
         id: 'u-4',
         fullName: 'Nadia Barakat',
         email: 'nadia.field@demo.accessbridge.org',
