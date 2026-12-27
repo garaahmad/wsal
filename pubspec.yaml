@@ -40,12 +40,28 @@ dependencies:
   go_router: ^18.1.4
   intl: ^0.20.3
   shared_preferences: ^2.5.6
+  # Smart features & offline-first modules
+  sqflite: ^2.4.6
+  path: ^1.9.1
+  path_provider: ^2.1.6
+  connectivity_plus: ^7.3.1
+  uuid: ^4.6.0
+  image_picker: ^1.2.4
+  file_picker: ^13.6.3
+  permission_handler: ^11.4.0
+  qr: ^3.0.2
+  mobile_scanner: ^7.0.0
+  fl_chart: ^1.2.0
+  flutter_map: ^8.3.2
+  latlong2: ^0.9.1
+  http_parser: ^4.1.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
   mocktail: ^1.0.5
+  sqflite_common_ffi: ^2.4.4
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
