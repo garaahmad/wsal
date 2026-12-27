@@ -1,4 +1,5 @@
 import '../../features/auth/presentation/providers/auth_controller.dart';
+import '../../features/shared/extensions/user_role_permissions.dart';
 import '../../shared/models/user_role.dart';
 import 'route_names.dart';
 
@@ -20,6 +21,14 @@ abstract final class RoleGuard {
       return true;
     }
 
+    if (path == RouteNames.qrScanner) {
+      return userRole.canScanBeneficiaryQr;
+    }
+
+    if (RouteNames.isFeatureRoute(path)) {
+      return true;
+    }
+
     if (path.startsWith('${RouteNames.dashboardPrefix}/')) {
       final targetRole = UserRole.fromDashboardPath(path);
       return targetRole != null && targetRole == userRole;
@@ -29,9 +38,6 @@ abstract final class RoleGuard {
   }
 
   /// Evaluates app-wide auth, onboarding, and role redirect rules.
-  ///
-  /// Returns `null` when navigation to [location] is allowed, or a destination
-  /// route path to redirect to.
   static String? evaluateRedirect({
     required String location,
     required AuthStatus authStatus,
@@ -69,6 +75,14 @@ abstract final class RoleGuard {
     }
 
     if (RouteNames.sharedAuthenticatedRoutes.contains(path)) {
+      return null;
+    }
+
+    if (path == RouteNames.qrScanner) {
+      return userRole.canScanBeneficiaryQr ? null : RouteNames.accessDenied;
+    }
+
+    if (RouteNames.isFeatureRoute(path)) {
       return null;
     }
 

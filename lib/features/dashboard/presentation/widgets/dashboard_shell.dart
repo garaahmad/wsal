@@ -8,8 +8,11 @@ import '../../../../core/widgets/widgets.dart';
 import '../../../../shared/models/user_role.dart';
 import '../../../auth/presentation/providers/auth_controller.dart';
 import '../../../notifications/presentation/providers/notifications_provider.dart';
+import '../../../shared/extensions/user_role_permissions.dart';
+import '../../../shared/localization/feature_strings.dart';
 
-/// Authenticated navigation shell adapting destinations and headers to the active role.
+/// Authenticated navigation shell adapting destinations, drawer shortcuts, and
+/// headers to the active role while preserving all Core shell contracts.
 class DashboardShell extends ConsumerWidget {
   const DashboardShell({
     required this.location,
@@ -66,16 +69,24 @@ class DashboardShell extends ConsumerWidget {
     }
   }
 
+  void _navigateFromDrawer(BuildContext context, String route) {
+    Navigator.of(context).pop();
+    context.push(route);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final user = ref.watch(authControllerProvider.select((s) => s.user));
+    final s = context.s;
+    final theme = Theme.of(context);
+    final user = ref.watch(authControllerProvider.select((st) => st.user));
+    final role = user?.role;
     final unreadCount = ref.watch(unreadNotificationsCountProvider);
     final selectedIndex = _selectedIndex();
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_titleForLocation(l10n, user?.role)),
+        title: Text(_titleForLocation(l10n, role)),
         actions: <Widget>[
           if (user != null)
             Padding(
@@ -86,12 +97,98 @@ class DashboardShell extends ConsumerWidget {
             ),
         ],
       ),
+      drawer: Drawer(
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            children: [
+              ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: theme.colorScheme.primary,
+                  foregroundColor: Colors.white,
+                  child: Text(user?.initials ?? 'AB'),
+                ),
+                title: Text(
+                  user?.fullName ?? l10n.appName,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                subtitle: Text(
+                  role != null ? l10n.roleLabel(role) : l10n.appName,
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.how_to_reg_outlined),
+                title: Text(s.registration),
+                onTap: () => _navigateFromDrawer(
+                  context,
+                  RouteNames.beneficiaryRegistration,
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.inventory_2_outlined),
+                title: Text(s.needs),
+                onTap: () => _navigateFromDrawer(context, RouteNames.needs),
+              ),
+              ListTile(
+                leading: const Icon(Icons.support_agent_outlined),
+                title: Text(s.requests),
+                onTap: () =>
+                    _navigateFromDrawer(context, RouteNames.serviceRequests),
+              ),
+              ListTile(
+                leading: const Icon(Icons.history_rounded),
+                title: Text(s.aidHistory),
+                onTap: () =>
+                    _navigateFromDrawer(context, RouteNames.aidHistory),
+              ),
+              ListTile(
+                leading: const Icon(Icons.lock_outline_rounded),
+                title: Text(s.complaints),
+                onTap: () =>
+                    _navigateFromDrawer(context, RouteNames.complaints),
+              ),
+              ListTile(
+                leading: const Icon(Icons.workspace_premium_outlined),
+                title: Text(s.opportunities),
+                onTap: () =>
+                    _navigateFromDrawer(context, RouteNames.opportunities),
+              ),
+              ListTile(
+                leading: const Icon(Icons.picture_as_pdf_outlined),
+                title: Text(s.pdfExport),
+                onTap: () =>
+                    _navigateFromDrawer(context, RouteNames.pdfExport),
+              ),
+              ListTile(
+                leading: const Icon(Icons.qr_code_2_rounded),
+                title: Text(s.qrCode),
+                onTap: () =>
+                    _navigateFromDrawer(context, RouteNames.beneficiaryQr),
+              ),
+              if (role?.canScanBeneficiaryQr == true)
+                ListTile(
+                  leading: const Icon(Icons.qr_code_scanner_rounded),
+                  title: Text(s.qrScanner),
+                  onTap: () =>
+                      _navigateFromDrawer(context, RouteNames.qrScanner),
+                ),
+              ListTile(
+                leading: const Icon(Icons.map_outlined),
+                title: Text(s.map),
+                onTap: () =>
+                    _navigateFromDrawer(context, RouteNames.serviceMap),
+              ),
+            ],
+          ),
+        ),
+      ),
       body: SafeArea(child: child),
       bottomNavigationBar: NavigationBar(
         key: const Key('authenticated_navigation_bar'),
         selectedIndex: selectedIndex,
         onDestinationSelected: (index) =>
-            _onDestinationSelected(context, index, user?.role),
+            _onDestinationSelected(context, index, role),
         destinations: <NavigationDestination>[
           NavigationDestination(
             icon: Icon(

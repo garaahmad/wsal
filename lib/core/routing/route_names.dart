@@ -22,6 +22,20 @@ abstract final class RouteNames {
   static const String settings = '/settings';
   static const String accessDenied = '/access-denied';
 
+  // Feature destinations (Agent 2 integration)
+  static const String beneficiaryRegistration = '/register-beneficiary';
+  static const String needs = '/needs';
+  static const String registerNeed = '/needs/new';
+  static const String serviceRequests = '/service-requests';
+  static const String createServiceRequest = '/service-requests/new';
+  static const String aidHistory = '/aid-history';
+  static const String complaints = '/complaints';
+  static const String opportunities = '/opportunities';
+  static const String pdfExport = '/pdf-export';
+  static const String beneficiaryQr = '/qr/my-code';
+  static const String qrScanner = '/qr/scan';
+  static const String serviceMap = '/map';
+
   static String dashboardForRole(UserRole role) => role.dashboardPath;
 
   static const Set<String> authRoutes = <String>{login, register};
@@ -32,4 +46,28 @@ abstract final class RouteNames {
     settings,
     accessDenied,
   };
+
+  /// Feature route prefixes accessible to authenticated roles (subject to
+  /// role-specific checks such as `/qr/scan`).
+  static const List<String> featureRoutePrefixes = <String>[
+    beneficiaryRegistration,
+    needs,
+    serviceRequests,
+    aidHistory,
+    complaints,
+    opportunities,
+    pdfExport,
+    beneficiaryQr,
+    qrScanner,
+    serviceMap,
+  ];
+
+  static bool isFeatureRoute(String path) {
+    for (final prefix in featureRoutePrefixes) {
+      if (path == prefix || path.startsWith('$prefix/')) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
